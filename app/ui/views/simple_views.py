@@ -106,7 +106,7 @@ class LibraryView(QWidget):
             sql = """
             SELECT id, filename, media_type, style_id, seed, width, height,
                    filepath, thumbnail_path, file_size_bytes, render_backend,
-                   qa_status, created_at
+                   qa_status, fps, duration, created_at
             FROM media_items
             ORDER BY created_at DESC;
             """
@@ -141,6 +141,8 @@ class LibraryView(QWidget):
                 size_bytes,
                 backend,
                 qa_status,
+                fps,
+                duration,
                 created_at,
             ) = row
 
@@ -156,6 +158,9 @@ class LibraryView(QWidget):
                 size_bytes=size_bytes,
                 backend=backend,
                 qa_status=qa_status,
+                media_type=media_type,
+                fps=fps or 0,
+                duration=duration or 0.0,
             )
             r = idx // cols
             c = idx % cols
@@ -191,6 +196,9 @@ class LibraryView(QWidget):
         size_bytes: int,
         backend: str,
         qa_status: str,
+        media_type: str = "image",
+        fps: int = 0,
+        duration: float = 0.0,
     ) -> QFrame:
         card = QFrame(self.container)
         card.setStyleSheet(
@@ -217,18 +225,28 @@ class LibraryView(QWidget):
         layout.addWidget(thumb_label, alignment=Qt.AlignCenter)
 
         # Title & Style
-        title = QLabel(f"{style_id.replace('_', ' ').title()}", card)
+        is_video = media_type == "video"
+        title_prefix = "🎬 " if is_video else "🖼️ "
+        title = QLabel(f"{title_prefix}{style_id.replace('_', ' ').title()}", card)
         title.setStyleSheet("font-size: 14px; font-weight: 700; color: #F3F6FF;")
         layout.addWidget(title)
 
         # Metadata Specs
         size_mb = size_bytes / (1024 * 1024) if size_bytes else 0
-        details = QLabel(f"Seed: {seed} | {width}x{height} | {size_mb:.2f} MB", card)
+        if is_video:
+            details = QLabel(f"Seed: {seed} | {width}x{height} | {duration:.1f}s @ {fps}fps | {size_mb:.2f} MB", card)
+        else:
+            details = QLabel(f"Seed: {seed} | {width}x{height} | {size_mb:.2f} MB", card)
         details.setStyleSheet("color: #9BAEC9; font-size: 11px;")
         layout.addWidget(details)
 
         # Badges row
         badge_row = QHBoxLayout()
+        if is_video:
+            v_badge = QLabel("LOOP MP4", card)
+            v_badge.setStyleSheet("color: #A78BFA; font-size: 10px; font-weight: 700; background: rgba(167,139,250,0.15); padding: 2px 6px; border-radius: 4px;")
+            badge_row.addWidget(v_badge)
+
         qa_badge = QLabel(f"QA: {qa_status.upper()}", card)
         qa_color = "#34D399" if qa_status == "passed" else ("#F4B860" if qa_status == "flagged" else "#F87171")
         qa_badge.setStyleSheet(f"color: {qa_color}; font-size: 10px; font-weight: 700; background: rgba(52,211,153,0.1); padding: 2px 6px; border-radius: 4px;")

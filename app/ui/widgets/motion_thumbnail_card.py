@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from core.acceleration.backend_contract import RenderContext
 from core.generation.preview_generators import GENERATOR_REGISTRY, generate_mesh_gradient
+from core.generation.registry import generator_catalog
 
 
 class MotionPlaybackManager:
@@ -151,7 +152,8 @@ class MotionThumbnailCard(QFrame):
 
     def _generate_still_preview(self) -> None:
         """Generates real procedural initial frame."""
-        gen_func = GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
+        generator = generator_catalog.get(self.style_id)
+        gen_func = generator.generate if generator else GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
         ctx = RenderContext(width=260, height=140, seed=self.style_data.get("default_seed", 42891), time_t=0.0)
         try:
             arr = gen_func(ctx)
@@ -171,7 +173,8 @@ class MotionThumbnailCard(QFrame):
         """Lazily generates 12 loop frames for smooth playback."""
         if len(self._loop_frames) >= 12:
             return
-        gen_func = GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
+        generator = generator_catalog.get(self.style_id)
+        gen_func = generator.generate if generator else GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
         seed = self.style_data.get("default_seed", 42891)
         frames = []
         for i in range(12):

@@ -35,10 +35,12 @@ class ExportManager:
         self._db_conn = db_conn
         self.output_root = output_root or DEFAULT_OUTPUT_ROOT
         self.images_dir = self.output_root / "images"
+        self.videos_dir = self.output_root / "videos"
         self.previews_dir = self.output_root / "previews"
         self.metadata_dir = self.output_root / "metadata"
 
         self.images_dir.mkdir(parents=True, exist_ok=True)
+        self.videos_dir.mkdir(parents=True, exist_ok=True)
         self.previews_dir.mkdir(parents=True, exist_ok=True)
         self.metadata_dir.mkdir(parents=True, exist_ok=True)
 
@@ -152,6 +154,117 @@ class ExportManager:
             file_size_bytes=file_size,
         )
 
+    def get_video_target_path(
+        self,
+        style_id: str,
+        seed: int,
+        width: int,
+        height: int,
+        batch_index: int,
+    ) -> tuple[Path, str]:
+        item_id = str(uuid.uuid4())[:8]
+        filename = f"BG_VID_{style_id}_{seed}_{width}x{height}_{batch_index:03d}_{item_id}.mp4"
+        return self.videos_dir / filename, item_id
+
+    def export_video(
+        self,
+        video_path: Path,
+        item_id: str,
+        first_frame: np.ndarray,
+        style_id: str,
+        style_name: str,
+        category: str,
+        seed: int,
+        width: int,
+        height: int,
+        fps: int,
+        duration: float,
+        qa_report: QAReport,
+        backend_name: str = "CPU",
+    ) -> ExportedMediaResult:
+        """Saves video thumbnail, registers video in SQLite, and logs QA report."""
+        filename = video_path.name
+        file_size = video_path.stat().st_size if video_path.exists() else 0
+
+        # Thumbnail creation (260x140) from first frame
+        thumb_filename = f"thumb_{video_path.stem}.png"
+        thumb_path = self.previews_dir / thumb_filename
+        pil_thumb = Image.fromarray(first_frame).resize((260, 140), Image.Resampling.LANCZOS)
+        pil_thumb.save(thumb_path, format="PNG")
+
+        # Register in SQLite media_items
+        sql_media = """
+        INSERT INTO media_items (
+            id, filename, media_type, style_id, seed, width, height,
+            fps, duration, filepath, thumbnail_path, phash, dhash, colorhash,
+            file_size_bytes, render_backend, qa_status, provenance
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+        with self._db_conn:
+            self._db_conn.execute(
+                sql_media,
+                (
+                    item_id,
+                    filename,
+                    "video",
+                    style_id,
+                    seed,
+                    width,
+                    height,
+                    fps,
+                    duration,
+                    str(video_path),
+                    str(thumb_path),
+                    qa_report.signature.phash,
+                    qa_report.signature.dhash,
+                    qa_report.signature.colorhash,
+                    file_size,
+                    backend_name,
+                    qa_report.verdict,
+                    "procedural_motion",
+                ),
+            )
+
+        # Record QA Report
+        report_id = str(uuid.uuid4())[:8]
+        sql_qa = """
+        INSERT INTO quality_reports (
+            id, media_item_id, phash_distance_min, banding_score,
+            clipping_ratio, qa_verdict, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?);
+        """
+        with self._db_conn:
+            self._db_conn.execute(
+                sql_qa,
+                (
+                    report_id,
+                    item_id,
+                    qa_report.min_phash_distance,
+                    qa_report.banding_score,
+                    qa_report.clipping_ratio,
+                    qa_report.verdict,
+                    "\n".join(qa_report.notes),
+                ),
+            )
+
+        self._append_metadata_csv(
+            filename=filename,
+            style_name=style_name,
+            category=category,
+            seed=seed,
+            width=width,
+            height=height,
+            qa_verdict=qa_report.verdict,
+        )
+
+        return ExportedMediaResult(
+            item_id=item_id,
+            filepath=video_path,
+            thumbnail_path=thumb_path,
+            qa_report=qa_report,
+            file_size_bytes=file_size,
+        )
+
     def _append_metadata_csv(
         self,
         filename: str,
@@ -168,7 +281,7 @@ class ExportManager:
         keywords = [
             "abstract", "background", "texture", "wallpaper", category.lower(),
             style_name.lower(), "procedural", "graphic design", "modern", "digital art",
-            "minimal", "stock background", "high resolution"
+            "minimal", "stock background", "motion background", "looping video"
         ]
 
         with open(csv_path, mode="a", newline="", encoding="utf-8") as f:

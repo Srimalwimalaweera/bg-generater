@@ -99,3 +99,54 @@ def test_batch_worker_cooperative_cancellation(tmp_path, memory_db, orchestrator
     assert job_row is not None
     assert job_row[0] == "cancelled"
     assert job_row[1] == 0
+
+
+def test_batch_worker_video_generation(tmp_path, memory_db, orchestrator):
+    """Verifies that BatchRenderWorker correctly generates and registers a looping MP4 video."""
+    export_mgr = ExportManager(memory_db, output_root=tmp_path)
+
+    worker = BatchRenderWorker(
+        style_id="wave_ribbons",
+        style_name="Harmonic Wave Ribbons",
+        category="Waves",
+        quantity=1,
+        width=160,
+        height=90,
+        base_seed=99999,
+        orchestrator=orchestrator,
+        db_conn=memory_db,
+        export_manager=export_mgr,
+        media_type="video",
+        duration_seconds=1.0,
+        fps=15,
+        video_codec="libx264",
+    )
+
+    completed_items = []
+    frame_ticks = []
+
+    worker.signals.item_completed.connect(lambda item: completed_items.append(item))
+    worker.signals.frame_progress.connect(lambda item_i, cur, total: frame_ticks.append((item_i, cur, total)))
+
+    worker.run()
+
+    assert len(completed_items) == 1
+    item = completed_items[0]
+    assert item["media_type"] == "video"
+    assert item["fps"] == 15
+    assert item["duration"] == 1.0
+    assert Path(item["filepath"]).exists()
+    assert Path(item["thumbnail_path"]).exists()
+
+    # 15 frames at 1.0s / 15fps
+    assert len(frame_ticks) == 15
+    assert frame_ticks[-1] == (1, 15, 15)
+
+    # Check SQLite media_items record
+    cursor = memory_db.execute("SELECT media_type, fps, duration, filepath, thumbnail_path FROM media_items WHERE id = ?;", (item["id"],))
+    row = cursor.fetchone()
+    assert row is not None
+    assert row[0] == "video"
+    assert row[1] == 15
+    assert row[2] == 1.0
+

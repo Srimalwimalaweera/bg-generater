@@ -13,8 +13,8 @@ Status is clearly categorized into:
 |---|---|---|---|
 | ADR-001 | Desktop GUI Framework | **[VERIFIED - Phase 1]** | PySide6 (Qt for Python) with custom QSS styling and responsive multi-view shell |
 | ADR-002 | CPU-First Procedural Rendering Engine | **[VERIFIED - Phase 2]** | 12 Genuine procedural generator plugins with bounded memory scanline chunking (< 200MB) |
-| ADR-003 | Streaming Video Frame Pipe to FFmpeg | **[APPROVED]** | Generator yields frames piped directly to `ffmpeg.exe` stdin; zero in-memory full 4K buffering |
-| ADR-004 | Autoplay Motion Thumbnail Viewport Manager | **[APPROVED]** | Cached low-res loop clips; strict Visibility Observer; max 2-3 concurrent plays |
+| ADR-003 | Streaming Video Frame Pipe to FFmpeg | **[VERIFIED - Phase 3]** | Generator yields frames piped directly to `ffmpeg.exe` stdin; zero in-memory full 4K buffering |
+| ADR-004 | Autoplay Motion Thumbnail Viewport Manager | **[VERIFIED - Phase 3]** | Dynamic motion previews; strict generator integration; max concurrent loop plays |
 | ADR-005 | SQLite Database & Persistence Strategy | **[VERIFIED - Phase 2]** | SQLite WAL mode, relational schema (`media_items`, `generation_jobs`), atomic transactions |
 | ADR-006 | Perceptual Duplicate & QA Verification Pipeline | **[VERIFIED - Phase 2]** | ImageHash (pHash, dHash, colorhash), Laplacian banding detection, luminance clipping QA |
 | ADR-007 | Declarative Style Schema & Safe Expression DSL | **[VERIFIED - Phase 1 & 2]** | Pydantic JSON schema; 12 cataloged procedural styles; zero arbitrary code execution |

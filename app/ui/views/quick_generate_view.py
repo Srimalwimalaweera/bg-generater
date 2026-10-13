@@ -165,6 +165,23 @@ class QuickGenerateView(QWidget):
         ])
         form.addRow("Resolution:", self.res_combo)
 
+        # Duration & Framerate for Video Modes
+        self.duration_combo = QComboBox(self)
+        self.duration_combo.addItems([
+            "5.0s (Standard Stock Loop)",
+            "10.0s (Extended Ambient Loop)",
+            "3.0s (Short Motion Loop)",
+        ])
+        form.addRow("Loop Duration:", self.duration_combo)
+
+        self.fps_combo = QComboBox(self)
+        self.fps_combo.addItems([
+            "30 FPS (Standard 60Hz Display)",
+            "60 FPS (Ultra Smooth Motion)",
+            "24 FPS (Cinematic Framerate)",
+        ])
+        form.addRow("Framerate:", self.fps_combo)
+
         # Seed Input
         seed_row = QHBoxLayout()
         self.seed_input = QSpinBox(self)
@@ -317,6 +334,21 @@ class QuickGenerateView(QWidget):
         width, height = self._parse_resolution()
         base_seed = self.seed_input.value()
 
+        # Parse media type
+        if self.rb_videos.isChecked():
+            media_type = "video"
+        elif self.rb_both.isChecked():
+            media_type = "both"
+        else:
+            media_type = "image"
+
+        # Parse duration & FPS
+        dur_match = re.search(r"(\d+(?:\.\d+)?)s", self.duration_combo.currentText())
+        duration = float(dur_match.group(1)) if dur_match else 5.0
+
+        fps_match = re.search(r"(\d+)\s*FPS", self.fps_combo.currentText())
+        fps = int(fps_match.group(1)) if fps_match else 30
+
         # UI state transition
         self.start_btn.setEnabled(False)
         self.cancel_btn.setVisible(True)
@@ -325,8 +357,8 @@ class QuickGenerateView(QWidget):
         self.progress_bar.setRange(0, qty)
         self.progress_bar.setValue(0)
         self.batch_stats_label.setVisible(True)
-        self.batch_stats_label.setText(f"Starting batch of {qty} items ({width}x{height})...")
-        self.status_label.setText("Executing batch generation with bounded memory & QA gates...")
+        self.batch_stats_label.setText(f"Starting batch of {qty} {media_type}(s) ({width}x{height})...")
+        self.status_label.setText("Executing batch generation with streaming FFmpeg pipe & QA gates...")
 
         worker = BatchRenderWorker(
             style_id=style_id,
@@ -338,10 +370,14 @@ class QuickGenerateView(QWidget):
             base_seed=base_seed,
             orchestrator=self._orchestrator,
             db_conn=self._db_conn,
+            media_type=media_type,
+            duration_seconds=duration,
+            fps=fps,
         )
         self._active_worker = worker
 
         worker.signals.progress.connect(self._on_batch_progress)
+        worker.signals.frame_progress.connect(self._on_frame_progress)
         worker.signals.item_completed.connect(self._on_batch_item_completed)
         worker.signals.item_rejected.connect(self._on_batch_item_rejected)
         worker.signals.batch_finished.connect(self._on_batch_finished)
@@ -354,6 +390,12 @@ class QuickGenerateView(QWidget):
             self._active_worker.cancel()
             self.cancel_btn.setEnabled(False)
             self.status_label.setText("Cancellation requested. Stopping cooperatively within 500ms...")
+
+    def _on_frame_progress(self, item_idx: int, frame_idx: int, total_frames: int) -> None:
+        pct = int(frame_idx / total_frames * 100) if total_frames else 0
+        self.batch_stats_label.setText(
+            f"Encoding Item {item_idx}: Frame {frame_idx}/{total_frames} ({pct}%)"
+        )
 
     def _on_batch_progress(self, current: int, total: int) -> None:
         self.progress_bar.setValue(current)
