@@ -76,9 +76,13 @@ class StyleRepository:
         cursor.execute(sql, params)
 
         rows = cursor.fetchall()
+        columns = [col[0] for col in cursor.description] if cursor.description else []
         results = []
         for row in rows:
-            d = dict(row)
+            if isinstance(row, sqlite3.Row):
+                d = dict(row)
+            else:
+                d = dict(zip(columns, row))
             try:
                 d["parameters"] = json.loads(d.get("parameters_json", "{}"))
             except Exception:
@@ -92,7 +96,11 @@ class StyleRepository:
         row = cursor.fetchone()
         if not row:
             return None
-        d = dict(row)
+        if isinstance(row, sqlite3.Row):
+            d = dict(row)
+        else:
+            columns = [col[0] for col in cursor.description]
+            d = dict(zip(columns, row))
         try:
             d["parameters"] = json.loads(d.get("parameters_json", "{}"))
         except Exception:
@@ -201,3 +209,166 @@ class SettingsRepository:
             except Exception:
                 results[row[0]] = row[1]
         return results
+
+
+class CandidateRepository:
+    """Repository for managing proposed and staged style candidates."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def list_candidates(self, status: Optional[str] = "staged") -> List[Dict[str, Any]]:
+        cursor = self._conn.cursor()
+        if status:
+            cursor.execute(
+                """
+                SELECT id, name, category, media_type, family, description,
+                       base_generator_id, parameters_json, dsl_formula,
+                       novelty_score, status, provenance, thumbnail_path, created_at
+                FROM style_candidates
+                WHERE status = ?
+                ORDER BY created_at DESC;
+                """,
+                (status,),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT id, name, category, media_type, family, description,
+                       base_generator_id, parameters_json, dsl_formula,
+                       novelty_score, status, provenance, thumbnail_path, created_at
+                FROM style_candidates
+                ORDER BY created_at DESC;
+                """
+            )
+        columns = [
+            "id", "name", "category", "media_type", "family", "description",
+            "base_generator_id", "parameters_json", "dsl_formula",
+            "novelty_score", "status", "provenance", "thumbnail_path", "created_at"
+        ]
+        results = []
+        for row in cursor.fetchall():
+            d = dict(zip(columns, row))
+            try:
+                d["parameters"] = json.loads(d["parameters_json"])
+            except Exception:
+                d["parameters"] = {}
+            results.append(d)
+        return results
+
+    def save_candidate(
+        self,
+        candidate_id: str,
+        name: str,
+        category: str,
+        media_type: str,
+        family: str,
+        description: str,
+        base_generator_id: str,
+        parameters: Dict[str, Any],
+        dsl_formula: str,
+        novelty_score: float,
+        provenance: str = "procedural_discovery",
+        thumbnail_path: Optional[str] = None,
+        status: str = "staged",
+    ) -> None:
+        params_json = json.dumps(parameters)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO style_candidates (
+                    id, name, category, media_type, family, description,
+                    base_generator_id, parameters_json, dsl_formula,
+                    novelty_score, status, provenance, thumbnail_path
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    parameters_json=excluded.parameters_json,
+                    dsl_formula=excluded.dsl_formula,
+                    novelty_score=excluded.novelty_score,
+                    status=excluded.status,
+                    thumbnail_path=excluded.thumbnail_path;
+                """,
+                (
+                    candidate_id,
+                    name,
+                    category,
+                    media_type,
+                    family,
+                    description,
+                    base_generator_id,
+                    params_json,
+                    dsl_formula,
+                    novelty_score,
+                    status,
+                    provenance,
+                    thumbnail_path,
+                ),
+            )
+
+    def approve_candidate(self, candidate_id: str) -> bool:
+        """Publishes candidate to the main styles table and marks it published."""
+        cursor = self._conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, name, category, media_type, family, description,
+                   parameters_json, thumbnail_path
+            FROM style_candidates
+            WHERE id = ?;
+            """,
+            (candidate_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return False
+
+        (c_id, name, cat, m_type, fam, desc, params_json, thumb) = row
+
+        with self._conn:
+            # 1. Insert into styles
+            self._conn.execute(
+                """
+                INSERT INTO styles (
+                    id, name, category, media_type, family, description,
+                    is_favorite, is_builtin, version, parameters_json, thumbnail_path
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, '1.0.0', ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    parameters_json=excluded.parameters_json,
+                    thumbnail_path=excluded.thumbnail_path;
+                """,
+                (c_id, name, cat, m_type, fam, desc, params_json, thumb),
+            )
+            # 2. Update candidate status
+            self._conn.execute(
+                """
+                UPDATE style_candidates
+                SET status = 'published', evaluated_at = CURRENT_TIMESTAMP
+                WHERE id = ?;
+                """,
+                (candidate_id,),
+            )
+        return True
+
+    def reject_candidate(self, candidate_id: str) -> bool:
+        """Marks a candidate as rejected."""
+        with self._conn:
+            self._conn.execute(
+                """
+                UPDATE style_candidates
+                SET status = 'rejected', evaluated_at = CURRENT_TIMESTAMP
+                WHERE id = ?;
+                """,
+                (candidate_id,),
+            )
+        return True
+
+    def get_counts(self) -> Dict[str, int]:
+        cursor = self._conn.cursor()
+        cursor.execute("SELECT status, COUNT(*) FROM style_candidates GROUP BY status;")
+        counts = {"staged": 0, "published": 0, "rejected": 0}
+        for status, count in cursor.fetchall():
+            if status in counts:
+                counts[status] = count
+        return counts
+

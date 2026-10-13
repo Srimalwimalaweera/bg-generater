@@ -17,7 +17,7 @@ Status is clearly categorized into:
 | ADR-004 | Autoplay Motion Thumbnail Viewport Manager | **[VERIFIED - Phase 3]** | Dynamic motion previews; strict generator integration; max concurrent loop plays |
 | ADR-005 | SQLite Database & Persistence Strategy | **[VERIFIED - Phase 2]** | SQLite WAL mode, relational schema (`media_items`, `generation_jobs`), atomic transactions |
 | ADR-006 | Perceptual Duplicate & QA Verification Pipeline | **[VERIFIED - Phase 2]** | ImageHash (pHash, dHash, colorhash), Laplacian banding detection, luminance clipping QA |
-| ADR-007 | Declarative Style Schema & Safe Expression DSL | **[VERIFIED - Phase 1 & 2]** | Pydantic JSON schema; 12 cataloged procedural styles; zero arbitrary code execution |
+| ADR-007 | Declarative Style Schema & Safe Expression DSL | **[VERIFIED - Phase 4]** | Pydantic JSON schema; AST-allowlisted safe math evaluator (zero eval/exec); offline discovery engine |
 | ADR-008 | Optional Gemini Integration & Isolation Boundary | **[APPROVED]** | Structured JSON generation for creative concepts; 100% offline fallback; user opt-in only |
 | ADR-009 | Stock Platform Export Profiles & Policy Disclaimers | **[VERIFIED - Phase 1 & 2]** | Configurable platform profiles (Adobe Stock, Shutterstock); explicit disclaimers of no approval guarantee |
 | ADR-010 | Multi-Threaded Job Scheduling & Resource Caps | **[VERIFIED - Phase 2]** | QRunnable `BatchRenderWorker` with cooperative cancellation tokens and progress signals |

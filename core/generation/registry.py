@@ -52,6 +52,9 @@ class GeneratorRegistry:
     def contains(self, style_id: str) -> bool:
         return style_id in self._generators
 
+    def get_all_ids(self) -> List[str]:
+        return list(self._generators.keys())
+
 
 # Singleton instance
 generator_catalog = GeneratorRegistry()

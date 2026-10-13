@@ -93,6 +93,25 @@ CREATE TABLE IF NOT EXISTS hardware_profiles (
     last_probed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS style_candidates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Abstract',
+    media_type TEXT NOT NULL DEFAULT 'both',
+    family TEXT NOT NULL,
+    description TEXT,
+    base_generator_id TEXT NOT NULL DEFAULT 'wave_ribbons',
+    parameters_json TEXT NOT NULL DEFAULT '{}',
+    dsl_formula TEXT NOT NULL DEFAULT '',
+    novelty_score REAL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'staged', -- 'staged', 'published', 'rejected'
+    provenance TEXT NOT NULL DEFAULT 'procedural_discovery', -- 'procedural_discovery', 'crossover', 'mutation', 'gemini_proposal'
+    thumbnail_path TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    evaluated_at TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_candidates_status ON style_candidates(status);
 CREATE INDEX IF NOT EXISTS idx_styles_media_type ON styles(media_type);
 CREATE INDEX IF NOT EXISTS idx_styles_category ON styles(category);
 CREATE INDEX IF NOT EXISTS idx_media_style_id ON media_items(style_id);

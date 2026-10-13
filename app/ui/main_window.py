@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         self.view_library = LibraryView(self._db_conn, self.stack)
         self.view_history = HistoryView(self._db_conn, self.stack)
         self.view_export = ExportProfilesView(self.stack)
-        self.view_discovery = DiscoveryView(self.stack)
+        self.view_discovery = DiscoveryView(self._db_conn, self.stack)
         self.view_settings = SettingsView(self._db_conn, self._orchestrator, self.stack)
 
         # Connect inter-view signals
@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
         self.view_styles.generate_style_requested.connect(self._on_style_selected_for_generation)
         self.view_library.rerender_requested.connect(self._on_rerender_requested)
         self.view_quick_gen.item_saved.connect(self._on_item_saved)
+        self.view_discovery.candidate_published.connect(self._on_candidate_published)
         self.view_settings.theme_changed.connect(self._apply_theme)
         self.view_settings.settings_saved.connect(self._on_settings_saved)
 
@@ -199,6 +200,9 @@ class MainWindow(QMainWindow):
         elif dest_id == "history":
             self.stack.setCurrentWidget(self.view_history)
             self.view_history.refresh_jobs()
+        elif dest_id == "discovery":
+            self.stack.setCurrentWidget(self.view_discovery)
+            self.view_discovery.refresh_candidates()
         elif dest_id in self.view_map:
             target_widget = self.view_map[dest_id]
             self.stack.setCurrentWidget(target_widget)
@@ -215,6 +219,11 @@ class MainWindow(QMainWindow):
 
     def _on_item_saved(self, item_dict: dict) -> None:
         self.view_dashboard.refresh_metrics()
+
+    def _on_candidate_published(self, style_id: str) -> None:
+        self.view_styles.refresh_catalog()
+        self.view_dashboard.refresh_metrics()
+        self.status_bar.showMessage(f"Style '{style_id}' successfully published to collections!", 4000)
 
     def _apply_theme(self, theme_name: str) -> None:
         if theme_name == "light":
