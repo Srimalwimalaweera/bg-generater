@@ -132,15 +132,15 @@ Status is clearly categorized into:
 ---
 
 ### ADR-009: Stock Platform Export Profiles & Policy Disclaimers
-- **Status**: **[APPROVED]** (Mandated by MASTER_SPEC §5, §25, §53)
-- **Context**: Contributors export to Adobe Stock and Shutterstock with specific requirements (resolutions, file formats, metadata CSV/JSON, EXIF tags).
+- **Status**: **[VERIFIED - Phase 6]** (Mandated by MASTER_SPEC §5, §25, §53)
+- **Context**: Contributors export to Adobe Stock and Shutterstock with specific requirements (resolutions, file formats, metadata CSV/JSON, keyword bounds).
 - **Decision**:
-  - Provide configurable presets for Adobe Stock, Shutterstock, and Generic.
-  - Automatically format and validate titles, descriptions, and keyword tags (minimum 5, maximum 50, comma-separated).
-  - Generate standard metadata CSV alongside media.
-  - Explicit UI Banner: Clearly state that presets assist technical compliance, but stock platform acceptance, novelty, and financial earnings are never guaranteed.
+  - Provide configurable presets for Adobe Stock, Shutterstock, and Generic Studio ([`core/export/profiles.py`](file:///c:/Users/DSW/Desktop/BG/BackgroundStudio/core/export/profiles.py)).
+  - Validate resolutions (min 4.0 MP), formats (JPEG sRGB / PNG / MP4), video duration (5–60s), and keyword limits via [`ProfileValidator`](file:///c:/Users/DSW/Desktop/BG/BackgroundStudio/core/export/validator.py).
+  - Automatically format and generate platform-specific contributor CSVs (`adobe_stock_metadata.csv`, `shutterstock_metadata.csv`, `catalog_metadata.csv`) and atomic sidecar JSON files via [`StockMetadataExporter`](file:///c:/Users/DSW/Desktop/BG/BackgroundStudio/core/export/metadata_generator.py).
+  - Explicit UI Banner: Golden caution notice in [`ExportProfilesView`](file:///c:/Users/DSW/Desktop/BG/BackgroundStudio/app/ui/views/simple_views.py) stating presets assist technical compliance, but stock platform acceptance, novelty, and financial earnings are never guaranteed.
 - **Sinhala Explanation (සිංහල පැහැදිලි කිරීම)**:
-  > Adobe Stock සහ Shutterstock සඳහා අවශ්‍ය format (resolution, file size, keywords CSV) ස්වයංක්‍රීයව සකස් කර දෙන නමුත්, stock site එක මඟින් images/videos අනුමත කිරීම හෝ මුදල් ඉපයීම පිළිබඳව කිසිදු ව්‍යාජ පොරොන්දුවක් ලබා නොදේ.
+  > Adobe Stock සහ Shutterstock සඳහා අවශ්‍ය technical specifications (min 4MP, JPEG sRGB, MP4 loop 5-60s, keywords CSV, atomic sidecar JSON) ස්වයංක්‍රීයව සකස් කර දෙන pre-flight validator එකක් නිර්මාණය කර ඇත. Stock site එක මඟින් assets අනුමත කිරීම හෝ මුදල් ඉපයීම පිළිබඳව කිසිදු ව්‍යාජ පොරොන්දුවක් ලබා නොදෙන බවට explicit disclaimer එකක් app එකෙහි ඇතුළත් කර ඇත.
 
 ---
 

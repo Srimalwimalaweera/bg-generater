@@ -155,6 +155,14 @@ class QuickGenerateView(QWidget):
         self.quantity_spin.setValue(5)
         form.addRow("Batch Quantity:", self.quantity_spin)
 
+        # Export Profile
+        self.profile_combo = QComboBox(self)
+        self.profile_combo.addItem("Generic Creative Studio (Lossless PNG / MP4)", "generic")
+        self.profile_combo.addItem("Adobe Stock (4K UHD / sRGB / CSV Metadata)", "adobe_stock")
+        self.profile_combo.addItem("Shutterstock (4K UHD / JPEG / CSV Metadata)", "shutterstock")
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+        form.addRow("Export Profile:", self.profile_combo)
+
         # Resolution Preset
         self.res_combo = QComboBox(self)
         self.res_combo.addItems([
@@ -320,6 +328,18 @@ class QuickGenerateView(QWidget):
     def _on_preview_failed(self, error: str) -> None:
         self.status_label.setText(f"Preview render error: {error}")
 
+    def _on_profile_changed(self) -> None:
+        prof_id = self.profile_combo.currentData()
+        if prof_id in ("adobe_stock", "shutterstock"):
+            idx_4k = self.res_combo.findText("3840x2160 (4K UHD 16:9)")
+            if idx_4k >= 0:
+                self.res_combo.setCurrentIndex(idx_4k)
+            self.status_label.setText(
+                f"Selected {self.profile_combo.currentText()}. Auto-switched to 4K UHD (min 4MP requirement)."
+            )
+        else:
+            self.status_label.setText("Selected Generic Studio Profile. Custom resolutions enabled.")
+
     def _start_batch(self) -> None:
         style_id = str(self.style_combo.currentData())
         if not style_id:
@@ -333,6 +353,7 @@ class QuickGenerateView(QWidget):
         qty = self.quantity_spin.value()
         width, height = self._parse_resolution()
         base_seed = self.seed_input.value()
+        profile_id = str(self.profile_combo.currentData() or "generic")
 
         # Parse media type
         if self.rb_videos.isChecked():
@@ -357,7 +378,7 @@ class QuickGenerateView(QWidget):
         self.progress_bar.setRange(0, qty)
         self.progress_bar.setValue(0)
         self.batch_stats_label.setVisible(True)
-        self.batch_stats_label.setText(f"Starting batch of {qty} {media_type}(s) ({width}x{height})...")
+        self.batch_stats_label.setText(f"Starting batch of {qty} {media_type}(s) ({width}x{height}) [{profile_id}]...")
         self.status_label.setText("Executing batch generation with streaming FFmpeg pipe & QA gates...")
 
         worker = BatchRenderWorker(
@@ -373,6 +394,7 @@ class QuickGenerateView(QWidget):
             media_type=media_type,
             duration_seconds=duration,
             fps=fps,
+            profile_id=profile_id,
         )
         self._active_worker = worker
 

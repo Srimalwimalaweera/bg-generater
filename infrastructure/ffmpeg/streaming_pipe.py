@@ -62,13 +62,37 @@ class FFmpegStreamer:
 
     @staticmethod
     def _resolve_ffmpeg_path() -> str:
-        # Check standard location from Phase 1 audit
+        import sys
+
+        # 1. PyInstaller bundled temporary directory
+        if hasattr(sys, "_MEIPASS"):
+            meipass_p = Path(sys._MEIPASS) / "ffmpeg.exe"
+            if meipass_p.exists():
+                return str(meipass_p)
+            meipass_sub = Path(sys._MEIPASS) / "ffmpeg" / "bin" / "ffmpeg.exe"
+            if meipass_sub.exists():
+                return str(meipass_sub)
+
+        # 2. Next to the main executable
+        if getattr(sys, "frozen", False):
+            exe_dir = Path(sys.executable).parent
+            candidate = exe_dir / "ffmpeg.exe"
+            if candidate.exists():
+                return str(candidate)
+            candidate_sub = exe_dir / "ffmpeg" / "bin" / "ffmpeg.exe"
+            if candidate_sub.exists():
+                return str(candidate_sub)
+
+        # 3. Check standard Windows location from Phase 1 audit
         default_p = r"C:\ffmpeg\bin\ffmpeg.exe"
         if os.path.exists(default_p):
             return default_p
+
+        # 4. Check system PATH
         which = shutil.which("ffmpeg")
         if which:
             return which
+
         return "ffmpeg"
 
     def start(self) -> None:

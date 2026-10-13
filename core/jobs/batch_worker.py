@@ -52,6 +52,7 @@ class BatchRenderWorker(QRunnable):
         duration_seconds: float = 5.0,
         fps: int = 30,
         video_codec: str = "auto",
+        profile_id: str = "generic",
     ):
         super().__init__()
         self.style_id = style_id
@@ -70,6 +71,7 @@ class BatchRenderWorker(QRunnable):
         self.duration_seconds = duration_seconds
         self.fps = fps
         self.video_codec = video_codec
+        self.profile_id = profile_id
 
         self.signals = BatchWorkerSignals()
         self._is_cancelled: bool = False
@@ -201,6 +203,7 @@ class BatchRenderWorker(QRunnable):
             batch_index=idx + 1,
             qa_report=qa_report,
             backend_name=active_backend_name,
+            profile_id=self.profile_id,
         )
 
         self.signals.item_completed.emit({
@@ -208,6 +211,8 @@ class BatchRenderWorker(QRunnable):
             "media_type": "image",
             "filepath": str(exported.filepath),
             "thumbnail_path": str(exported.thumbnail_path),
+            "sidecar_json_path": str(exported.sidecar_json_path) if exported.sidecar_json_path else "",
+            "profile_id": exported.profile_id,
             "seed": seed,
             "verdict": qa_report.verdict,
         })
@@ -283,6 +288,7 @@ class BatchRenderWorker(QRunnable):
                 duration=self.duration_seconds,
                 qa_report=qa_report,
                 backend_name=active_backend_name,
+                profile_id=self.profile_id,
             )
 
             self.signals.item_completed.emit({
@@ -290,6 +296,8 @@ class BatchRenderWorker(QRunnable):
                 "media_type": "video",
                 "filepath": str(exported.filepath),
                 "thumbnail_path": str(exported.thumbnail_path),
+                "sidecar_json_path": str(exported.sidecar_json_path) if exported.sidecar_json_path else "",
+                "profile_id": exported.profile_id,
                 "seed": seed,
                 "fps": self.fps,
                 "duration": self.duration_seconds,

@@ -1,4 +1,11 @@
-"""Export manager handling atomic collision-safe file writes, metadata CSVs, and database registration."""
+"""Export manager handling atomic collision-safe file writes, metadata CSVs, and database registration.
+
+Complies with MASTER_SPEC §5, §25, §53, §56 and ADR-009:
+- Configurable profiles for Adobe Stock, Shutterstock, and Generic Studio.
+- Generates contributor CSV files (Adobe Stock, Shutterstock, Generic) and atomic sidecar JSON files.
+- Atomic collision-safe file writes with .tmp replacements.
+- Records technical specifications, QA metrics, seeds, and provenance in SQLite.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +15,22 @@ import os
 import sqlite3
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import numpy as np
 from PIL import Image
 
 from core.quality.qa_pipeline import QAReport
+from core.export.profiles import ExportProfile, get_profile
+from core.export.validator import ProfileValidationResult, ProfileValidator
+from core.export.metadata_generator import (
+    StockMetadataExporter,
+    generate_stock_description,
+    generate_stock_keywords,
+    generate_stock_title,
+    write_sidecar_json,
+)
 
 
 DEFAULT_OUTPUT_ROOT = Path.home() / "Downloads" / "BackgroundStudio"
@@ -26,10 +43,13 @@ class ExportedMediaResult:
     thumbnail_path: Path
     qa_report: QAReport
     file_size_bytes: int
+    sidecar_json_path: Optional[Path] = None
+    profile_id: str = "generic"
+    validation_result: Optional[ProfileValidationResult] = None
 
 
 class ExportManager:
-    """Manages atomic image saving, thumbnails, and metadata sidecars."""
+    """Manages atomic image/video saving, thumbnails, platform CSVs, and metadata sidecars."""
 
     def __init__(self, db_conn: sqlite3.Connection, output_root: Optional[Path] = None):
         self._db_conn = db_conn
@@ -55,20 +75,34 @@ class ExportManager:
         qa_report: QAReport,
         backend_name: str = "CPU",
         file_format: str = "PNG",
+        profile_id: str = "generic",
+        provenance: str = "procedural",
     ) -> ExportedMediaResult:
-        """Atomically saves the generated image, writes thumbnail, and records to SQLite."""
+        """Atomically saves the generated image, writes thumbnail, sidecar JSON, CSV, and records to SQLite."""
+        profile = get_profile(profile_id)
         h, w = image_array.shape[:2]
         item_id = str(uuid.uuid4())[:8]
 
+        # Use profile-specific default extension: stock agencies prefer/require JPEG
+        fmt_target = file_format.lower()
+        if profile.id in ("adobe_stock", "shutterstock") and fmt_target == "png":
+            fmt_target = "jpg"
+        elif profile.id == "shutterstock" and fmt_target not in ("jpg", "jpeg"):
+            fmt_target = "jpg"
+        elif profile.id == "adobe_stock" and fmt_target not in ("jpg", "jpeg", "png"):
+            fmt_target = "jpg"
+
+        ext = "jpg" if fmt_target in ("jpg", "jpeg") else "png"
+
         # Collision-safe filename
-        filename = f"BG_{style_id}_{seed}_{w}x{h}_{batch_index:03d}_{item_id}.{file_format.lower()}"
+        filename = f"BG_{style_id}_{seed}_{w}x{h}_{batch_index:03d}_{item_id}.{ext}"
         target_path = self.images_dir / filename
         temp_path = self.images_dir / f"{filename}.tmp"
 
         # 1. Atomic write: save to .tmp first
         pil_image = Image.fromarray(image_array)
-        if file_format.upper() == "JPG" or file_format.upper() == "JPEG":
-            pil_image.save(temp_path, format="JPEG", quality=95)
+        if ext == "jpg":
+            pil_image.save(temp_path, format="JPEG", quality=profile.jpeg_quality)
         else:
             pil_image.save(temp_path, format="PNG", compress_level=4)
 
@@ -82,7 +116,86 @@ class ExportManager:
         thumb_image = pil_image.resize((260, 140), Image.Resampling.LANCZOS)
         thumb_image.save(thumb_path, format="PNG")
 
-        # 3. Register in SQLite media_items
+        # 3. Generate compliant title, description, and keywords
+        title = generate_stock_title(style_name, category, media_type="image")
+        description = generate_stock_description(style_name, category, media_type="image", seed=seed)
+        keywords = generate_stock_keywords(
+            style_name=style_name,
+            category=category,
+            media_type="image",
+            provenance=provenance,
+            min_count=profile.min_keywords,
+            max_count=profile.max_keywords,
+        )
+
+        # 4. Technical compliance validation
+        validation_result = ProfileValidator.validate_image_spec(
+            profile=profile,
+            width=w,
+            height=h,
+            file_format=ext,
+            file_size_bytes=file_size,
+            title=title,
+            keywords=keywords,
+        )
+
+        # 5. Sidecar JSON Metadata
+        sidecar_filename = f"{filename}.json"
+        sidecar_path = self.metadata_dir / sidecar_filename
+        sidecar_data = {
+            "id": item_id,
+            "filename": filename,
+            "media_type": "image",
+            "style_id": style_id,
+            "style_name": style_name,
+            "category": category,
+            "seed": seed,
+            "resolution": [w, h],
+            "megapixels": round((w * h) / 1_000_000.0, 2),
+            "file_size_bytes": file_size,
+            "render_backend": backend_name,
+            "engine_version": "0.1.0",
+            "export_profile": profile.id,
+            "platform_name": profile.platform_name,
+            "provenance": provenance,
+            "title": title,
+            "description": description,
+            "keywords": keywords,
+            "qa_status": qa_report.verdict,
+            "quality_metrics": {
+                "phash": qa_report.signature.phash,
+                "dhash": qa_report.signature.dhash,
+                "colorhash": qa_report.signature.colorhash,
+                "min_phash_distance": qa_report.min_phash_distance,
+                "banding_score": qa_report.banding_score,
+                "clipping_ratio": qa_report.clipping_ratio,
+                "notes": qa_report.notes,
+            },
+            "profile_validation": {
+                "is_valid": validation_result.is_valid,
+                "errors": validation_result.errors,
+                "warnings": validation_result.warnings,
+            },
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+        }
+        write_sidecar_json(sidecar_data, sidecar_path)
+
+        # 6. Append to Platform Contributor CSVs
+        self._append_to_platform_csvs(
+            profile=profile,
+            filename=filename,
+            title=title,
+            description=description,
+            category=category,
+            keywords=keywords,
+            width=w,
+            height=h,
+            seed=seed,
+            qa_verdict=qa_report.verdict,
+            provenance=provenance,
+        )
+
+        # 7. Register in SQLite media_items
         sql_media = """
         INSERT INTO media_items (
             id, filename, media_type, style_id, seed, width, height,
@@ -109,11 +222,11 @@ class ExportManager:
                     file_size,
                     backend_name,
                     qa_report.verdict,
-                    "procedural",
+                    provenance,
                 ),
             )
 
-        # 4. Record QA Report in SQLite
+        # 8. Record QA Report in SQLite
         report_id = str(uuid.uuid4())[:8]
         sql_qa = """
         INSERT INTO quality_reports (
@@ -135,23 +248,15 @@ class ExportManager:
                 ),
             )
 
-        # 5. Append sidecar metadata row
-        self._append_metadata_csv(
-            filename=filename,
-            style_name=style_name,
-            category=category,
-            seed=seed,
-            width=w,
-            height=h,
-            qa_verdict=qa_report.verdict,
-        )
-
         return ExportedMediaResult(
             item_id=item_id,
             filepath=target_path,
             thumbnail_path=thumb_path,
             qa_report=qa_report,
             file_size_bytes=file_size,
+            sidecar_json_path=sidecar_path,
+            profile_id=profile.id,
+            validation_result=validation_result,
         )
 
     def get_video_target_path(
@@ -181,8 +286,11 @@ class ExportManager:
         duration: float,
         qa_report: QAReport,
         backend_name: str = "CPU",
+        profile_id: str = "generic",
+        provenance: str = "procedural_motion",
     ) -> ExportedMediaResult:
-        """Saves video thumbnail, registers video in SQLite, and logs QA report."""
+        """Saves video thumbnail, writes sidecar JSON, platform CSV, and registers video in SQLite."""
+        profile = get_profile(profile_id)
         filename = video_path.name
         file_size = video_path.stat().st_size if video_path.exists() else 0
 
@@ -191,6 +299,88 @@ class ExportManager:
         thumb_path = self.previews_dir / thumb_filename
         pil_thumb = Image.fromarray(first_frame).resize((260, 140), Image.Resampling.LANCZOS)
         pil_thumb.save(thumb_path, format="PNG")
+
+        # Generate stock title, description, and keywords
+        title = generate_stock_title(style_name, category, media_type="video")
+        description = generate_stock_description(style_name, category, media_type="video", seed=seed)
+        keywords = generate_stock_keywords(
+            style_name=style_name,
+            category=category,
+            media_type="video",
+            provenance=provenance,
+            min_count=profile.min_keywords,
+            max_count=profile.max_keywords,
+        )
+
+        # Technical validation
+        validation_result = ProfileValidator.validate_video_spec(
+            profile=profile,
+            width=width,
+            height=height,
+            duration_seconds=duration,
+            fps=fps,
+            file_format="mp4",
+            file_size_bytes=file_size,
+            title=title,
+            keywords=keywords,
+        )
+
+        # Sidecar JSON Metadata
+        sidecar_filename = f"{filename}.json"
+        sidecar_path = self.metadata_dir / sidecar_filename
+        sidecar_data = {
+            "id": item_id,
+            "filename": filename,
+            "media_type": "video",
+            "style_id": style_id,
+            "style_name": style_name,
+            "category": category,
+            "seed": seed,
+            "resolution": [width, height],
+            "fps": fps,
+            "duration": duration,
+            "file_size_bytes": file_size,
+            "render_backend": backend_name,
+            "engine_version": "0.1.0",
+            "export_profile": profile.id,
+            "platform_name": profile.platform_name,
+            "provenance": provenance,
+            "title": title,
+            "description": description,
+            "keywords": keywords,
+            "qa_status": qa_report.verdict,
+            "quality_metrics": {
+                "phash": qa_report.signature.phash,
+                "dhash": qa_report.signature.dhash,
+                "colorhash": qa_report.signature.colorhash,
+                "min_phash_distance": qa_report.min_phash_distance,
+                "banding_score": qa_report.banding_score,
+                "clipping_ratio": qa_report.clipping_ratio,
+                "notes": qa_report.notes,
+            },
+            "profile_validation": {
+                "is_valid": validation_result.is_valid,
+                "errors": validation_result.errors,
+                "warnings": validation_result.warnings,
+            },
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+        }
+        write_sidecar_json(sidecar_data, sidecar_path)
+
+        # Append to Platform Contributor CSVs
+        self._append_to_platform_csvs(
+            profile=profile,
+            filename=filename,
+            title=title,
+            description=description,
+            category=category,
+            keywords=keywords,
+            width=width,
+            height=height,
+            seed=seed,
+            qa_verdict=qa_report.verdict,
+            provenance=provenance,
+        )
 
         # Register in SQLite media_items
         sql_media = """
@@ -221,7 +411,7 @@ class ExportManager:
                     file_size,
                     backend_name,
                     qa_report.verdict,
-                    "procedural_motion",
+                    provenance,
                 ),
             )
 
@@ -247,58 +437,63 @@ class ExportManager:
                 ),
             )
 
-        self._append_metadata_csv(
-            filename=filename,
-            style_name=style_name,
-            category=category,
-            seed=seed,
-            width=width,
-            height=height,
-            qa_verdict=qa_report.verdict,
-        )
-
         return ExportedMediaResult(
             item_id=item_id,
             filepath=video_path,
             thumbnail_path=thumb_path,
             qa_report=qa_report,
             file_size_bytes=file_size,
+            sidecar_json_path=sidecar_path,
+            profile_id=profile.id,
+            validation_result=validation_result,
         )
 
-    def _append_metadata_csv(
+    def _append_to_platform_csvs(
         self,
+        profile: ExportProfile,
         filename: str,
-        style_name: str,
+        title: str,
+        description: str,
         category: str,
-        seed: int,
+        keywords: List[str],
         width: int,
         height: int,
+        seed: int,
         qa_verdict: str,
+        provenance: str,
     ) -> None:
-        csv_path = self.metadata_dir / "catalog_metadata.csv"
-        file_exists = csv_path.exists()
+        """Appends rows to the general catalog CSV and platform-specific CSV."""
+        # 1. Always append to universal catalog CSV
+        catalog_csv = self.metadata_dir / "catalog_metadata.csv"
+        StockMetadataExporter.append_generic_csv(
+            csv_path=catalog_csv,
+            filename=filename,
+            title=title,
+            category=category,
+            keywords=keywords,
+            width=width,
+            height=height,
+            seed=seed,
+            qa_verdict=qa_verdict,
+            provenance=provenance,
+        )
 
-        keywords = [
-            "abstract", "background", "texture", "wallpaper", category.lower(),
-            style_name.lower(), "procedural", "graphic design", "modern", "digital art",
-            "minimal", "stock background", "motion background", "looping video"
-        ]
-
-        with open(csv_path, mode="a", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            if not file_exists:
-                writer.writerow([
-                    "Filename", "Title", "Category", "Keywords", "Width", "Height",
-                    "Seed", "QA Status", "Provenance"
-                ])
-            writer.writerow([
-                filename,
-                f"Abstract {style_name} Procedural Background",
-                category,
-                ", ".join(keywords),
-                width,
-                height,
-                seed,
-                qa_verdict,
-                "Procedural mathematical synthesis"
-            ])
+        # 2. Append to profile-specific CSV
+        if profile.id == "adobe_stock":
+            adobe_csv = self.metadata_dir / "adobe_stock_metadata.csv"
+            StockMetadataExporter.append_adobe_stock_csv(
+                csv_path=adobe_csv,
+                filename=filename,
+                title=title,
+                keywords=keywords,
+                category=category,
+            )
+        elif profile.id == "shutterstock":
+            shutter_csv = self.metadata_dir / "shutterstock_metadata.csv"
+            StockMetadataExporter.append_shutterstock_csv(
+                csv_path=shutter_csv,
+                filename=filename,
+                description=description,
+                keywords=keywords,
+                category1=category,
+            )

@@ -10,8 +10,8 @@ from pathlib import Path
 import sqlite3
 import subprocess
 from typing import Optional
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -21,13 +21,17 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QTabWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from core.discovery.discovery_engine import StyleDiscoveryEngine
 from core.export.export_manager import DEFAULT_OUTPUT_ROOT
+from core.export.profiles import ExportProfile, get_profile, list_profiles
+from core.export.validator import ProfileValidator
 from infrastructure.db.repositories import CandidateRepository
 from integrations.gemini import GeminiClient, GeminiConceptGenerator, GeminiConfig
 
@@ -274,7 +278,10 @@ class LibraryView(QWidget):
         folder_btn = QPushButton("📁 Folder", card)
         folder_btn.setStyleSheet("background-color: #1A2C4B; color: #F3F6FF; border: 1px solid #2B426B; border-radius: 4px; font-size: 11px; padding: 4px 8px;")
         folder_btn.setFixedHeight(28)
-        folder_btn.clicked.connect(lambda _, p=filepath: self._open_folder(p))
+        meta_btn = QPushButton("📋 Meta", card)
+        meta_btn.setStyleSheet("background-color: #1A2C4B; color: #38D9FF; border: 1px solid #2B426B; border-radius: 4px; font-size: 11px; padding: 4px 6px;")
+        meta_btn.setFixedHeight(28)
+        meta_btn.clicked.connect(lambda _, fn=filename: self._open_sidecar_metadata(fn))
 
         rerender_btn = QPushButton("🎲 Re-render", card)
         rerender_btn.setStyleSheet("background-color: #3678FF; color: #FFFFFF; font-weight: 700; border: none; border-radius: 4px; font-size: 11px; padding: 4px 8px;")
@@ -283,6 +290,7 @@ class LibraryView(QWidget):
 
         btn_row.addWidget(open_btn)
         btn_row.addWidget(folder_btn)
+        btn_row.addWidget(meta_btn)
         btn_row.addWidget(rerender_btn)
         layout.addLayout(btn_row)
 
@@ -301,6 +309,19 @@ class LibraryView(QWidget):
             subprocess.Popen(f'explorer /select,"{norm}"')
         else:
             self._open_output_folder()
+
+    def _open_sidecar_metadata(self, filename: str) -> None:
+        meta_file = DEFAULT_OUTPUT_ROOT / "metadata" / f"{filename}.json"
+        if meta_file.exists():
+            try:
+                os.startfile(str(meta_file))
+            except Exception:
+                subprocess.Popen(["explorer", str(meta_file)])
+        else:
+            # Fallback to opening metadata folder
+            meta_dir = DEFAULT_OUTPUT_ROOT / "metadata"
+            meta_dir.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(meta_dir)))
 
 
 class HistoryView(QWidget):
@@ -410,58 +431,394 @@ class HistoryView(QWidget):
 
 
 class ExportProfilesView(QWidget):
-    """Platform presets (Adobe Stock, Shutterstock) and metadata rules with strict disclaimers."""
+    """Interactive Export Profiles & Stock Compliance Studio.
+
+    Complies with MASTER_SPEC §5, §25, §53, §56 and ADR-009:
+    - Dedicated profiles for Adobe Stock, Shutterstock, and Generic Studio.
+    - Policy disclaimers (no false guarantees of approval, uniqueness, or earnings).
+    - Pre-flight compliance validator with instant visual feedback.
+    - Quick actions to open contributor CSV catalogs and metadata sidecars.
+    """
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(16)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self._profiles = {p.id: p for p in list_profiles()}
+        self._active_profile_id = "adobe_stock"
 
-        title = QLabel("Export Profiles & Stock Compliance", self)
-        title.setStyleSheet("font-size: 22px; font-weight: 700; color: #F3F6FF;")
-        subtitle = QLabel("Technical specifications, metadata formatting, and platform notices.", self)
-        subtitle.setStyleSheet("color: #9BAEC9; font-size: 13px;")
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+        self._setup_ui()
+        self._refresh_profile_details()
 
-        # Non-negotiable Disclaimer Banner
-        banner = QFrame(self)
-        banner.setStyleSheet("background-color: rgba(244, 184, 96, 0.15); border: 1px solid #F4B860; border-radius: 10px; padding: 14px;")
-        b_layout = QVBoxLayout(banner)
-        b_title = QLabel("⚠️ Important Contributor Policy Notice", banner)
-        b_title.setStyleSheet("color: #F4B860; font-weight: 700; font-size: 14px;")
-        b_text = QLabel(
-            "Export presets assist technical compliance (e.g. resolution, bit depth, CSV metadata). "
-            "Background Studio does NOT guarantee stock site approval, uniqueness, copyright eligibility, or financial earnings. "
-            "Stock contributor guidelines vary and evolve over time.",
-            banner,
+    def _setup_ui(self) -> None:
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: #080F21;")
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(24, 20, 24, 20)
+        main_layout.setSpacing(16)
+
+        # 1. Header
+        header_box = QVBoxLayout()
+        title = QLabel("Export Profiles & Stock Compliance Studio", self)
+        title.setStyleSheet("font-size: 22px; font-weight: 700; color: #F3F6FF; background: transparent;")
+        subtitle = QLabel(
+            "Technical compliance specifications, contributor metadata CSVs, and interactive pre-flight validation.",
+            self,
         )
-        b_text.setWordWrap(True)
-        b_text.setStyleSheet("color: #F3F6FF; font-size: 12px;")
+        subtitle.setStyleSheet("color: #9BAEC9; font-size: 13px; background: transparent;")
+        header_box.addWidget(title)
+        header_box.addWidget(subtitle)
+        main_layout.addLayout(header_box)
+
+        # 2. Non-negotiable Policy Notice Banner
+        banner = QFrame(self)
+        banner.setStyleSheet(
+            "background-color: rgba(244, 184, 96, 0.12); border: 1px solid #F4B860; "
+            "border-radius: 10px; padding: 14px;"
+        )
+        b_layout = QVBoxLayout(banner)
+        b_layout.setSpacing(6)
+        b_title = QLabel("⚠️ Important Stock Contributor Policy Notice (MASTER_SPEC §5, §53)", banner)
+        b_title.setStyleSheet("color: #F4B860; font-weight: 700; font-size: 13px; background: transparent;")
+        self.policy_text_label = QLabel(banner)
+        self.policy_text_label.setWordWrap(True)
+        self.policy_text_label.setStyleSheet("color: #F3F6FF; font-size: 12px; line-height: 1.4; background: transparent;")
         b_layout.addWidget(b_title)
-        b_layout.addWidget(b_text)
-        layout.addWidget(banner)
+        b_layout.addWidget(self.policy_text_label)
+        main_layout.addWidget(banner)
 
-        # Presets Card
-        card = QFrame(self)
-        card.setProperty("class", "elevatedCard")
-        c_layout = QVBoxLayout(card)
-        c_layout.setContentsMargins(20, 20, 20, 20)
-        c_layout.setSpacing(12)
+        # 3. Profile Selector Tab Bar
+        selector_row = QHBoxLayout()
+        selector_row.setSpacing(12)
 
-        c_title = QLabel("Configured Platform Presets", card)
-        c_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #38D9FF;")
-        c_layout.addWidget(c_title)
+        self.btn_adobe = QPushButton("🔵 Adobe Stock Contributor Preset", self)
+        self.btn_adobe.setFixedHeight(38)
+        self.btn_adobe.clicked.connect(lambda: self._select_profile("adobe_stock"))
 
-        adobe_lbl = QLabel("• <b>Adobe Stock Preset:</b> Min 4MP (3840x2160 UHD), sRGB JPG/PNG, MP4 (H.264), CSV Keyword Injection", card)
-        shutter_lbl = QLabel("• <b>Shutterstock Preset:</b> Min 4MP, standard keyword validation (min 5, max 50), H.264 yuv420p video", card)
-        generic_lbl = QLabel("• <b>Generic Studio Preset:</b> Lossless PNG/TIFF, uncompressed audio-less MP4 loop", card)
-        c_layout.addWidget(adobe_lbl)
-        c_layout.addWidget(shutter_lbl)
-        c_layout.addWidget(generic_lbl)
+        self.btn_shutter = QPushButton("🔴 Shutterstock Contributor Preset", self)
+        self.btn_shutter.setFixedHeight(38)
+        self.btn_shutter.clicked.connect(lambda: self._select_profile("shutterstock"))
 
-        layout.addWidget(card, stretch=1)
+        self.btn_generic = QPushButton("⚪ Generic Creative Studio", self)
+        self.btn_generic.setFixedHeight(38)
+        self.btn_generic.clicked.connect(lambda: self._select_profile("generic"))
+
+        selector_row.addWidget(self.btn_adobe)
+        selector_row.addWidget(self.btn_shutter)
+        selector_row.addWidget(self.btn_generic)
+        selector_row.addStretch()
+
+        # Action Buttons
+        btn_open_meta = QPushButton("📁 Open Metadata & CSVs", self)
+        btn_open_meta.setProperty("class", "secondaryBtn")
+        btn_open_meta.setFixedHeight(38)
+        btn_open_meta.clicked.connect(self._open_metadata_folder)
+
+        btn_open_out = QPushButton("📂 Open Output Folder", self)
+        btn_open_out.setProperty("class", "secondaryBtn")
+        btn_open_out.setFixedHeight(38)
+        btn_open_out.clicked.connect(self._open_output_folder)
+
+        selector_row.addWidget(btn_open_meta)
+        selector_row.addWidget(btn_open_out)
+        main_layout.addLayout(selector_row)
+
+        # 4. Scrollable Content Area
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("background-color: #080F21; border: none;")
+        scroll.viewport().setStyleSheet("background-color: #080F21;")
+
+        container = QWidget()
+        container.setAttribute(Qt.WA_StyledBackground, True)
+        container.setStyleSheet("background-color: #080F21;")
+        c_layout = QVBoxLayout(container)
+        c_layout.setContentsMargins(0, 0, 0, 0)
+        c_layout.setSpacing(16)
+
+        # Card A: Platform Technical Rules Grid
+        rules_card = QFrame(container)
+        rules_card.setStyleSheet("background-color: #111E35; border: 1px solid #1D2E4D; border-radius: 12px;")
+        rules_layout = QVBoxLayout(rules_card)
+        rules_layout.setContentsMargins(20, 20, 20, 20)
+        rules_layout.setSpacing(14)
+
+        self.card_title = QLabel("Platform Specifications", rules_card)
+        self.card_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #38D9FF; background: transparent;")
+        rules_layout.addWidget(self.card_title)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(12)
+
+        # Column 1: Image Specifications
+        img_box = QVBoxLayout()
+        img_title = QLabel("🖼️ Image Requirements", rules_card)
+        img_title.setStyleSheet("font-weight: 700; color: #F3F6FF; font-size: 13px; background: transparent;")
+        self.lbl_img_res = QLabel("• Resolution: Min 4.0 MP (3840x2160 UHD Recommended)", rules_card)
+        self.lbl_img_fmt = QLabel("• Formats: JPEG (sRGB), PNG", rules_card)
+        self.lbl_img_size = QLabel("• Max File Size: 45 MB", rules_card)
+        for w in (self.lbl_img_res, self.lbl_img_fmt, self.lbl_img_size):
+            w.setStyleSheet("color: #9BAEC9; font-size: 12px; background: transparent;")
+        img_box.addWidget(img_title)
+        img_box.addWidget(self.lbl_img_res)
+        img_box.addWidget(self.lbl_img_fmt)
+        img_box.addWidget(self.lbl_img_size)
+        grid.addLayout(img_box, 0, 0)
+
+        # Column 2: Video Specifications
+        vid_box = QVBoxLayout()
+        vid_title = QLabel("🎬 Video Requirements", rules_card)
+        vid_title.setStyleSheet("font-weight: 700; color: #F3F6FF; font-size: 13px; background: transparent;")
+        self.lbl_vid_res = QLabel("• Resolution: 1080p Full HD or 4K UHD", rules_card)
+        self.lbl_vid_dur = QLabel("• Duration: 5.0 to 60.0 Seconds", rules_card)
+        self.lbl_vid_fps = QLabel("• Framerates: 24, 25, 30, 50, 60 FPS", rules_card)
+        for w in (self.lbl_vid_res, self.lbl_vid_dur, self.lbl_vid_fps):
+            w.setStyleSheet("color: #9BAEC9; font-size: 12px; background: transparent;")
+        vid_box.addWidget(vid_title)
+        vid_box.addWidget(self.lbl_vid_res)
+        vid_box.addWidget(self.lbl_vid_dur)
+        vid_box.addWidget(self.lbl_vid_fps)
+        grid.addLayout(vid_box, 0, 1)
+
+        # Column 3: Metadata & CSV Specifications
+        meta_box = QVBoxLayout()
+        meta_title = QLabel("📋 Contributor CSV & Metadata", rules_card)
+        meta_title.setStyleSheet("font-weight: 700; color: #F3F6FF; font-size: 13px; background: transparent;")
+        self.lbl_keywords = QLabel("• Keywords: 5 to 49 Tags (Ordered by relevance)", rules_card)
+        self.lbl_csv_target = QLabel("• CSV File: adobe_stock_metadata.csv", rules_card)
+        self.lbl_sidecar = QLabel("• Sidecar: Full atomic JSON with seeds & QA scores", rules_card)
+        for w in (self.lbl_keywords, self.lbl_csv_target, self.lbl_sidecar):
+            w.setStyleSheet("color: #9BAEC9; font-size: 12px; background: transparent;")
+        meta_box.addWidget(meta_title)
+        meta_box.addWidget(self.lbl_keywords)
+        meta_box.addWidget(self.lbl_csv_target)
+        meta_box.addWidget(self.lbl_sidecar)
+        grid.addLayout(meta_box, 0, 2)
+
+        rules_layout.addLayout(grid)
+        c_layout.addWidget(rules_card)
+
+        # Card B: Interactive Pre-Flight Compliance Inspector
+        inspector_card = QFrame(container)
+        inspector_card.setStyleSheet("background-color: #111E35; border: 1px solid #1D2E4D; border-radius: 12px;")
+        ins_layout = QVBoxLayout(inspector_card)
+        ins_layout.setContentsMargins(20, 20, 20, 20)
+        ins_layout.setSpacing(14)
+
+        ins_title = QLabel("🔍 Interactive Pre-Flight Compliance Inspector", inspector_card)
+        ins_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #28C99A; background: transparent;")
+        ins_desc = QLabel(
+            "Test custom dimensions, durations, and keyword counts against the active stock profile rules before rendering.",
+            inspector_card,
+        )
+        ins_desc.setStyleSheet("color: #9BAEC9; font-size: 12px; background: transparent;")
+        ins_layout.addWidget(ins_title)
+        ins_layout.addWidget(ins_desc)
+
+        # Inputs Form Row
+        form_row = QHBoxLayout()
+        form_row.setSpacing(16)
+
+        # Media Type
+        mt_box = QVBoxLayout()
+        mt_lbl = QLabel("Media Type:", inspector_card)
+        mt_lbl.setStyleSheet("color: #9BAEC9; font-size: 11px;")
+        self.test_type_combo = QComboBox(inspector_card)
+        self.test_type_combo.addItems(["Image", "Video"])
+        mt_box.addWidget(mt_lbl)
+        mt_box.addWidget(self.test_type_combo)
+        form_row.addLayout(mt_box)
+
+        # Width
+        w_box = QVBoxLayout()
+        w_lbl = QLabel("Width (px):", inspector_card)
+        w_lbl.setStyleSheet("color: #9BAEC9; font-size: 11px;")
+        self.test_w_spin = QSpinBox(inspector_card)
+        self.test_w_spin.setRange(640, 16384)
+        self.test_w_spin.setValue(3840)
+        w_box.addWidget(w_lbl)
+        w_box.addWidget(self.test_w_spin)
+        form_row.addLayout(w_box)
+
+        # Height
+        h_box = QVBoxLayout()
+        h_lbl = QLabel("Height (px):", inspector_card)
+        h_lbl.setStyleSheet("color: #9BAEC9; font-size: 11px;")
+        self.test_h_spin = QSpinBox(inspector_card)
+        self.test_h_spin.setRange(480, 16384)
+        self.test_h_spin.setValue(2160)
+        h_box.addWidget(h_lbl)
+        h_box.addWidget(self.test_h_spin)
+        form_row.addLayout(h_box)
+
+        # Duration
+        dur_box = QVBoxLayout()
+        dur_lbl = QLabel("Duration (s):", inspector_card)
+        dur_lbl.setStyleSheet("color: #9BAEC9; font-size: 11px;")
+        self.test_dur_spin = QSpinBox(inspector_card)
+        self.test_dur_spin.setRange(1, 120)
+        self.test_dur_spin.setValue(5)
+        dur_box.addWidget(dur_lbl)
+        dur_box.addWidget(self.test_dur_spin)
+        form_row.addLayout(dur_box)
+
+        # Keywords Count
+        kw_box = QVBoxLayout()
+        kw_lbl = QLabel("Keywords Count:", inspector_card)
+        kw_lbl.setStyleSheet("color: #9BAEC9; font-size: 11px;")
+        self.test_kw_spin = QSpinBox(inspector_card)
+        self.test_kw_spin.setRange(0, 100)
+        self.test_kw_spin.setValue(30)
+        kw_box.addWidget(kw_lbl)
+        kw_box.addWidget(self.test_kw_spin)
+        form_row.addLayout(kw_box)
+
+        # Validate Button
+        check_btn = QPushButton("Check Compliance", inspector_card)
+        check_btn.setProperty("class", "primaryBtn")
+        check_btn.setFixedHeight(34)
+        check_btn.clicked.connect(self._run_compliance_check)
+        form_row.addWidget(check_btn, alignment=Qt.AlignBottom)
+
+        ins_layout.addLayout(form_row)
+
+        # Validation Result Feedback Box
+        self.result_box = QFrame(inspector_card)
+        self.result_box.setStyleSheet(
+            "background-color: #0C162B; border: 1px solid #263956; border-radius: 8px; padding: 12px;"
+        )
+        res_layout = QVBoxLayout(self.result_box)
+        self.lbl_result_verdict = QLabel("Ready to test. Click 'Check Compliance' to evaluate settings.", self.result_box)
+        self.lbl_result_verdict.setStyleSheet("font-weight: 700; color: #38D9FF; font-size: 13px; background: transparent;")
+        self.lbl_result_notes = QLabel("", self.result_box)
+        self.lbl_result_notes.setWordWrap(True)
+        self.lbl_result_notes.setStyleSheet("color: #9BAEC9; font-size: 12px; background: transparent;")
+        res_layout.addWidget(self.lbl_result_verdict)
+        res_layout.addWidget(self.lbl_result_notes)
+        ins_layout.addWidget(self.result_box)
+
+        c_layout.addWidget(inspector_card)
+        c_layout.addStretch()
+
+        scroll.setWidget(container)
+        main_layout.addWidget(scroll, stretch=1)
+
+    def _select_profile(self, profile_id: str) -> None:
+        self._active_profile_id = profile_id
+        self._refresh_profile_details()
+        self._run_compliance_check()
+
+    def _refresh_profile_details(self) -> None:
+        prof = self._profiles.get(self._active_profile_id, self._profiles["generic"])
+
+        # Update button highlights
+        active_style = "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3678FF, stop:1 #7057FF); color: #FFFFFF; font-weight: 700; border-radius: 8px;"
+        default_style = "background-color: #111E35; color: #9BAEC9; border: 1px solid #263956; border-radius: 8px;"
+
+        self.btn_adobe.setStyleSheet(active_style if prof.id == "adobe_stock" else default_style)
+        self.btn_shutter.setStyleSheet(active_style if prof.id == "shutterstock" else default_style)
+        self.btn_generic.setStyleSheet(active_style if prof.id == "generic" else default_style)
+
+        # Update policy disclaimer banner text
+        self.policy_text_label.setText(prof.policy_disclaimer)
+
+        # Update specs card title
+        self.card_title.setText(f"{prof.name} — Technical Specifications")
+
+        # Update Image Specs
+        w, h = prof.recommended_image_resolution
+        rec_mp = (w * h) / 1_000_000.0
+        self.lbl_img_res.setText(
+            f"• Resolution: Min {prof.min_resolution_mp:.1f} MP (Recommended {w}x{h} = {rec_mp:.1f} MP)"
+        )
+        self.lbl_img_fmt.setText(
+            f"• Allowed Formats: {', '.join(prof.allowed_image_formats).upper()} ({prof.color_space})"
+        )
+        self.lbl_img_size.setText(f"• Maximum File Size: {prof.max_image_filesize_mb:.0f} MB")
+
+        # Update Video Specs
+        vw, vh = prof.recommended_video_resolution
+        self.lbl_vid_res.setText(f"• Resolution: Min {prof.min_video_resolution[0]}x{prof.min_video_resolution[1]} (Rec: {vw}x{vh})")
+        self.lbl_vid_dur.setText(f"• Duration: {prof.min_video_duration_seconds:.1f}s to {prof.max_video_duration_seconds:.1f}s")
+        self.lbl_vid_fps.setText(f"• Framerates: {', '.join(str(f) for f in prof.allowed_framerates)} FPS")
+
+        # Update Metadata Specs
+        self.lbl_keywords.setText(f"• Keywords: {prof.min_keywords} to {prof.max_keywords} Tags")
+        csv_name = (
+            "adobe_stock_metadata.csv" if prof.id == "adobe_stock"
+            else "shutterstock_metadata.csv" if prof.id == "shutterstock"
+            else "catalog_metadata.csv"
+        )
+        self.lbl_csv_target.setText(f"• Contributor CSV Target: {csv_name}")
+        self.lbl_sidecar.setText(f"• Sidecars: Atomic <filename>.json in metadata/ folder")
+
+    def _run_compliance_check(self) -> None:
+        prof = self._profiles.get(self._active_profile_id, self._profiles["generic"])
+        media_type = "video" if self.test_type_combo.currentText().lower() == "video" else "image"
+        w = self.test_w_spin.value()
+        h = self.test_h_spin.value()
+        dur = float(self.test_dur_spin.value())
+        kw_count = self.test_kw_spin.value()
+        fake_keywords = [f"tag_{i}" for i in range(kw_count)]
+
+        if media_type == "image":
+            fmt = "jpg" if prof.id in ("adobe_stock", "shutterstock") else "png"
+            res = ProfileValidator.validate_image_spec(
+                profile=prof,
+                width=w,
+                height=h,
+                file_format=fmt,
+                file_size_bytes=1024 * 1024 * 5,  # 5 MB test
+                title="Test Abstract Procedural Background",
+                keywords=fake_keywords,
+            )
+        else:
+            res = ProfileValidator.validate_video_spec(
+                profile=prof,
+                width=w,
+                height=h,
+                duration_seconds=dur,
+                fps=30,
+                file_format="mp4",
+                file_size_bytes=1024 * 1024 * 25,  # 25 MB test
+                title="Test Abstract Looping Video",
+                keywords=fake_keywords,
+            )
+
+        if res.is_valid and not res.has_warnings:
+            self.result_box.setStyleSheet(
+                "background-color: rgba(40, 201, 154, 0.12); border: 1px solid #28C99A; border-radius: 8px; padding: 12px;"
+            )
+            self.lbl_result_verdict.setStyleSheet("font-weight: 700; color: #28C99A; font-size: 13px; background: transparent;")
+            self.lbl_result_verdict.setText(f"✓ PASS: Settings are fully compliant with {prof.platform_name} specifications!")
+            mp = (w * h) / 1_000_000.0
+            self.lbl_result_notes.setText(
+                f"Output: {w}x{h} ({mp:.2f} MP) | {kw_count} keywords | Preset: {prof.name}"
+            )
+        elif res.is_valid and res.has_warnings:
+            self.result_box.setStyleSheet(
+                "background-color: rgba(244, 184, 96, 0.12); border: 1px solid #F4B860; border-radius: 8px; padding: 12px;"
+            )
+            self.lbl_result_verdict.setStyleSheet("font-weight: 700; color: #F4B860; font-size: 13px; background: transparent;")
+            self.lbl_result_verdict.setText(f"⚠️ COMPLIANT WITH WARNINGS for {prof.platform_name}:")
+            self.lbl_result_notes.setText("\n".join(f"• {w}" for w in res.warnings))
+        else:
+            self.result_box.setStyleSheet(
+                "background-color: rgba(244, 107, 120, 0.12); border: 1px solid #F46B78; border-radius: 8px; padding: 12px;"
+            )
+            self.lbl_result_verdict.setStyleSheet("font-weight: 700; color: #F46B78; font-size: 13px; background: transparent;")
+            self.lbl_result_verdict.setText(f"❌ NON-COMPLIANT for {prof.platform_name}:")
+            all_issues = res.errors + res.warnings
+            self.lbl_result_notes.setText("\n".join(f"• {err}" for err in all_issues))
+
+    def _open_metadata_folder(self) -> None:
+        meta_dir = DEFAULT_OUTPUT_ROOT / "metadata"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(meta_dir)))
+
+    def _open_output_folder(self) -> None:
+        DEFAULT_OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(DEFAULT_OUTPUT_ROOT)))
 
 
 class DiscoveryView(QWidget):
