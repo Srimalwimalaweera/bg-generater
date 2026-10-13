@@ -117,15 +117,17 @@ Status is clearly categorized into:
 ---
 
 ### ADR-008: Optional Gemini Integration & Isolation Boundary
-- **Status**: **[APPROVED]** (Mandated by MASTER_SPEC §44, §45)
+- **Status**: **[VERIFIED - Phase 5]** (Mandated by MASTER_SPEC §44, §45)
 - **Context**: User may optionally connect a Gemini API key to brainstorm new motion concepts and declarative style parameters.
 - **Decision**:
-  - The app MUST be 100% functional without an API key or internet access.
+  - The app MUST be 100% functional without an API key or internet access (validated in `test_gemini_offline_mode_without_api_key`).
+  - Standard library `urllib.request` REST client ensures zero added third-party dependencies and 100% offline fallback when key is absent.
   - API calls only occur when the user explicitly clicks a discovery/generation action.
   - Prompt returns strict JSON adhering to the Pydantic Style Schema (`response_mime_type="application/json"`).
-  - Schema-validated output is placed into the "Staged/Proposed" queue for user inspection and manual approval.
+  - LLM outputs are checked through AST `SafeDSLEvaluator` to sanitize and reject any untrusted math expression.
+  - Schema-validated output is placed into the "Staged/Proposed" queue with `provenance="gemini_proposal"` for user inspection and manual approval.
 - **Sinhala Explanation (සිංහල පැහැදිලි කිරීම)**:
-  > Gemini AI භාවිතය සම්පූර්ණයෙන්ම optional වේ. API key එකක් නැතිවද app එක 100% ක්‍රියා කරයි. Gemini භාවිතා කරන විටද එයින් ලැබෙන්නේ design parameters අඩංගු JSON දත්ත පමණක් වන අතර පරිශීලකයාගේ අනුමැතියෙන් තොරව කිසිදු අලුත් style එකක් publish නොවේ.
+  > Gemini AI භාවිතය සම්පූර්ණයෙන්ම optional වේ. API key එකක් නැතිවද app එක 100% offline ක්‍රියා කරයි. Gemini භාවිතා කරන විටද එයින් ලැබෙන්නේ design parameters අඩංගු JSON දත්ත පමණක් වන අතර safe AST DSL parser එක හරහා සූත්‍ර පරීක්ෂා කර පරිශීලකයාගේ අනුමැතිය (human approval) සහිතව staged queue එකට ඇතුළත් කෙරේ. කිසිදු style එකක් ස්වයංක්‍රීයව publish නොවේ.
 
 ---
 

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QTabWidget,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 from core.discovery.discovery_engine import StyleDiscoveryEngine
 from core.export.export_manager import DEFAULT_OUTPUT_ROOT
 from infrastructure.db.repositories import CandidateRepository
+from integrations.gemini import GeminiClient, GeminiConceptGenerator, GeminiConfig
 
 
 class LibraryView(QWidget):
@@ -533,9 +535,34 @@ class DiscoveryView(QWidget):
 
         self.status_lbl = QLabel("", toolbar_card)
         self.status_lbl.setStyleSheet("color: #38D9FF; font-weight: 500; font-size: 12px;")
-        tb_layout.addWidget(self.status_lbl)
-
         main_layout.addWidget(toolbar_card)
+
+        # Gemini AI Assistant Prompt Card (Optional Creative Co-pilot)
+        gemini_box = QFrame(self)
+        gemini_box.setProperty("class", "elevatedCard")
+        g_layout = QHBoxLayout(gemini_box)
+        g_layout.setContentsMargins(16, 12, 16, 12)
+        g_layout.setSpacing(10)
+
+        g_icon = QLabel("✨ Gemini AI Concept Assistant:", gemini_box)
+        g_icon.setStyleSheet("color: #C084FC; font-weight: 700; font-size: 13px;")
+        g_layout.addWidget(g_icon)
+
+        self.gemini_prompt_input = QLineEdit(gemini_box)
+        self.gemini_prompt_input.setPlaceholderText(
+            "Describe an artistic concept (e.g. 'Bioluminescent abyssal flow with emerald and deep cyan ripples')..."
+        )
+        self.gemini_prompt_input.returnPressed.connect(self._on_gemini_brainstorm_clicked)
+        g_layout.addWidget(self.gemini_prompt_input, stretch=1)
+
+        self.gemini_ask_btn = QPushButton("✨ Brainstorm Concept", gemini_box)
+        self.gemini_ask_btn.setStyleSheet(
+            "background-color: #7057FF; color: #FFFFFF; font-weight: 700; border-radius: 6px; padding: 6px 14px; border: none;"
+        )
+        self.gemini_ask_btn.clicked.connect(self._on_gemini_brainstorm_clicked)
+        g_layout.addWidget(self.gemini_ask_btn)
+
+        main_layout.addWidget(gemini_box)
 
         # Status Tabs (Staged Candidates vs Published vs Rejected)
         self.tabs = QTabWidget(self)
@@ -763,4 +790,37 @@ class DiscoveryView(QWidget):
         if self._repo and self._repo.reject_candidate(candidate_id):
             self.status_lbl.setText("Candidate rejected.")
             self.refresh_candidates()
+
+    def _on_gemini_brainstorm_clicked(self) -> None:
+        if not self._db_conn:
+            return
+        prompt = self.gemini_prompt_input.text().strip()
+        if not prompt:
+            self.status_lbl.setText("Please enter an artistic concept description.")
+            return
+
+        self.gemini_ask_btn.setEnabled(False)
+        self.status_lbl.setText("Gemini is synthesizing concept...")
+
+        try:
+            from infrastructure.db.repositories import SettingsRepository
+            settings_repo = SettingsRepository(self._db_conn)
+            saved_key = settings_repo.get("gemini_api_key", "")
+
+            client = GeminiClient(GeminiConfig(api_key=saved_key))
+            generator = GeminiConceptGenerator(client, self._db_conn)
+            cand = generator.generate_and_stage_concept(
+                prompt=prompt,
+                category=None,
+                mock_mode=not client.is_available(),
+            )
+            self.status_lbl.setText(f"✓ AI Concept '{cand.name}' staged for review!")
+            self.tabs.setCurrentIndex(0)
+            self.refresh_candidates()
+            self.gemini_prompt_input.clear()
+        except Exception as e:
+            self.status_lbl.setText(f"Gemini error: {e}")
+        finally:
+            self.gemini_ask_btn.setEnabled(True)
+
 

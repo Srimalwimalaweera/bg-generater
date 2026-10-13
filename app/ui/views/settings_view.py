@@ -208,6 +208,34 @@ class SettingsView(QWidget):
         theme_layout.addLayout(theme_form)
         layout.addWidget(theme_card)
 
+        # SECTION 4: Optional Gemini API Key
+        gemini_card = QFrame(self)
+        gemini_card.setProperty("class", "elevatedCard")
+        gemini_layout = QVBoxLayout(gemini_card)
+        gemini_layout.setContentsMargins(18, 18, 18, 18)
+        gemini_layout.setSpacing(12)
+
+        gemini_title = QLabel("✨ Optional Gemini API Assistant", self)
+        gemini_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #F3F6FF;")
+        gemini_desc = QLabel(
+            "Background Studio is 100% offline-first. An optional Gemini API key enables AI creative concept brainstorming. "
+            "Never sends unencrypted data or runs un-sandboxed code. Key is stored locally.",
+            self,
+        )
+        gemini_desc.setStyleSheet("color: #9BAEC9; font-size: 12px;")
+        gemini_desc.setWordWrap(True)
+        gemini_layout.addWidget(gemini_title)
+        gemini_layout.addWidget(gemini_desc)
+
+        gemini_form = QFormLayout()
+        self.gemini_key_input = QLineEdit(self)
+        self.gemini_key_input.setEchoMode(QLineEdit.Password)
+        self.gemini_key_input.setPlaceholderText("Enter optional Gemini API Key (or set GEMINI_API_KEY env)...")
+        gemini_form.addRow("API Key:", self.gemini_key_input)
+        gemini_layout.addLayout(gemini_form)
+
+        layout.addWidget(gemini_card)
+
         # Save Button
         save_btn = QPushButton("Save Settings", self)
         save_btn.setProperty("class", "primaryBtn")
@@ -237,6 +265,9 @@ class SettingsView(QWidget):
         saved_theme = self._settings_repo.get("theme", "dark")
         self.theme_combo.setCurrentIndex(0 if saved_theme == "dark" else 1)
 
+        saved_gemini_key = self._settings_repo.get("gemini_api_key", "")
+        self.gemini_key_input.setText(str(saved_gemini_key))
+
     def _save_settings(self) -> None:
         mode_idx = self.render_mode_combo.currentIndex()
         mode_val = "auto" if mode_idx == 0 else ("prefer_gpu" if mode_idx == 1 else "cpu_only")
@@ -247,6 +278,7 @@ class SettingsView(QWidget):
         self._settings_repo.set("auto_cpu_fallback", self.auto_fallback_cb.isChecked())
         self._settings_repo.set("cpu_threads", self.thread_slider.value())
         self._settings_repo.set("theme", "dark" if self.theme_combo.currentIndex() == 0 else "light")
+        self._settings_repo.set("gemini_api_key", self.gemini_key_input.text().strip())
 
         # Update active backend label
         active_backend_name = self._orchestrator.get_active_backend().get_capabilities().display_name
