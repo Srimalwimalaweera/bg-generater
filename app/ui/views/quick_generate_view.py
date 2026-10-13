@@ -1,8 +1,8 @@
 """Quick Generate view with 1-click batch workflow and live preview rendering."""
 
-from __future__ import annotations
-
+import os
 import random
+import re
 import sqlite3
 from typing import Optional
 import numpy as np
@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 from core.acceleration.backend_contract import RenderContext
 from core.acceleration.fallback_manager import BackendOrchestrator
 from core.generation.preview_generators import GENERATOR_REGISTRY, generate_mesh_gradient
+from core.generation.registry import generator_catalog
+from core.jobs.batch_worker import BatchRenderWorker
 from infrastructure.db.repositories import StyleRepository
 
 
@@ -57,7 +59,13 @@ class PreviewRenderWorker(QRunnable):
 
     def run(self) -> None:
         try:
-            gen_func = GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
+            # Check generator_catalog first, fallback to preview registry
+            generator = generator_catalog.get(self.style_id)
+            if generator:
+                gen_func = generator.generate
+            else:
+                gen_func = GENERATOR_REGISTRY.get(self.style_id, generate_mesh_gradient)
+
             ctx = RenderContext(
                 width=self.width,
                 height=self.height,
@@ -76,6 +84,8 @@ class PreviewRenderWorker(QRunnable):
 class QuickGenerateView(QWidget):
     """View providing the one-click batch generation experience."""
 
+    item_saved = Signal(dict)
+
     def __init__(
         self,
         db_conn: sqlite3.Connection,
@@ -87,6 +97,7 @@ class QuickGenerateView(QWidget):
         self._repo = StyleRepository(db_conn)
         self._orchestrator = orchestrator
         self._thread_pool = QThreadPool.globalInstance()
+        self._active_worker: Optional[BatchRenderWorker] = None
 
         self._setup_ui()
         self._populate_styles()
@@ -101,7 +112,7 @@ class QuickGenerateView(QWidget):
         view_title = QLabel("Quick Generate", self)
         view_title.setStyleSheet("font-size: 22px; font-weight: 700; color: #F3F6FF;")
         view_subtitle = QLabel(
-            "One-click batch production with persistent defaults and non-blocking generation.", self
+            "One-click batch production with persistent defaults and non-blocking background workers.", self
         )
         view_subtitle.setStyleSheet("color: #9BAEC9; font-size: 13px;")
         title_box.addWidget(view_title)
@@ -141,7 +152,7 @@ class QuickGenerateView(QWidget):
         # Quantity
         self.quantity_spin = QSpinBox(self)
         self.quantity_spin.setRange(1, 1000)
-        self.quantity_spin.setValue(10)
+        self.quantity_spin.setValue(5)
         form.addRow("Batch Quantity:", self.quantity_spin)
 
         # Resolution Preset
@@ -171,12 +182,22 @@ class QuickGenerateView(QWidget):
 
         cfg_layout.addLayout(form)
 
-        # Generate Button
-        self.start_btn = QPushButton("Start Batch Production", self)
+        # Action Buttons
+        btn_layout = QHBoxLayout()
+        self.start_btn = QPushButton("🚀 Start Batch Production", self)
         self.start_btn.setProperty("class", "primaryBtn")
         self.start_btn.setFixedHeight(40)
         self.start_btn.clicked.connect(self._start_batch)
-        cfg_layout.addWidget(self.start_btn)
+
+        self.cancel_btn = QPushButton("🛑 Cancel Batch", self)
+        self.cancel_btn.setProperty("class", "dangerBtn")
+        self.cancel_btn.setFixedHeight(40)
+        self.cancel_btn.setVisible(False)
+        self.cancel_btn.clicked.connect(self._cancel_batch)
+
+        btn_layout.addWidget(self.start_btn)
+        btn_layout.addWidget(self.cancel_btn)
+        cfg_layout.addLayout(btn_layout)
 
         # Progress bar
         self.progress_bar = QProgressBar(self)
@@ -184,6 +205,11 @@ class QuickGenerateView(QWidget):
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
         cfg_layout.addWidget(self.progress_bar)
+
+        self.batch_stats_label = QLabel("", self)
+        self.batch_stats_label.setStyleSheet("color: #38D9FF; font-size: 12px; font-weight: 600;")
+        self.batch_stats_label.setVisible(False)
+        cfg_layout.addWidget(self.batch_stats_label)
 
         content_layout.addWidget(cfg_card)
 
@@ -236,6 +262,19 @@ class QuickGenerateView(QWidget):
         if idx >= 0:
             self.style_combo.setCurrentIndex(idx)
 
+    def set_seed_and_style(self, style_id: str, seed: int) -> None:
+        """Sets both style and seed for deterministic re-rendering."""
+        self.select_style_by_id(style_id)
+        self.seed_input.setValue(seed)
+        self._render_preview()
+
+    def _parse_resolution(self) -> tuple[int, int]:
+        txt = self.res_combo.currentText()
+        match = re.match(r"(\d+)x(\d+)", txt)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+        return 1920, 1080
+
     def _render_preview(self) -> None:
         style_id = self.style_combo.currentData()
         if not style_id:
@@ -265,9 +304,89 @@ class QuickGenerateView(QWidget):
         self.status_label.setText(f"Preview render error: {error}")
 
     def _start_batch(self) -> None:
-        # Phase 1 demonstration: non-blocking preview render with progress
+        style_id = str(self.style_combo.currentData())
+        if not style_id:
+            return
+
+        # Fetch style details
+        style_data = self._repo.get_style(style_id)
+        style_name = style_data["name"] if style_data else style_id
+        category = style_data["category"] if style_data else "Abstract"
+
+        qty = self.quantity_spin.value()
+        width, height = self._parse_resolution()
+        base_seed = self.seed_input.value()
+
+        # UI state transition
+        self.start_btn.setEnabled(False)
+        self.cancel_btn.setVisible(True)
+        self.cancel_btn.setEnabled(True)
         self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(100)
-        self.status_label.setText(
-            f"Phase 1 Demonstration: Verified parameters for {self.quantity_spin.value()} items. Full batch rendering starts in Phase 2 upon approval."
+        self.progress_bar.setRange(0, qty)
+        self.progress_bar.setValue(0)
+        self.batch_stats_label.setVisible(True)
+        self.batch_stats_label.setText(f"Starting batch of {qty} items ({width}x{height})...")
+        self.status_label.setText("Executing batch generation with bounded memory & QA gates...")
+
+        worker = BatchRenderWorker(
+            style_id=style_id,
+            style_name=style_name,
+            category=category,
+            quantity=qty,
+            width=width,
+            height=height,
+            base_seed=base_seed,
+            orchestrator=self._orchestrator,
+            db_conn=self._db_conn,
         )
+        self._active_worker = worker
+
+        worker.signals.progress.connect(self._on_batch_progress)
+        worker.signals.item_completed.connect(self._on_batch_item_completed)
+        worker.signals.item_rejected.connect(self._on_batch_item_rejected)
+        worker.signals.batch_finished.connect(self._on_batch_finished)
+        worker.signals.failed.connect(self._on_batch_failed)
+
+        self._thread_pool.start(worker)
+
+    def _cancel_batch(self) -> None:
+        if self._active_worker:
+            self._active_worker.cancel()
+            self.cancel_btn.setEnabled(False)
+            self.status_label.setText("Cancellation requested. Stopping cooperatively within 500ms...")
+
+    def _on_batch_progress(self, current: int, total: int) -> None:
+        self.progress_bar.setValue(current)
+        self.batch_stats_label.setText(f"Batch Progress: {current} of {total} completed")
+
+    def _on_batch_item_completed(self, item_dict: dict) -> None:
+        thumb_path = item_dict.get("thumbnail_path")
+        if thumb_path and os.path.exists(thumb_path):
+            pix = QPixmap(thumb_path)
+            if not pix.isNull():
+                self.canvas_label.setPixmap(pix.scaled(self.canvas_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+        verdict = item_dict.get("verdict", "passed").upper()
+        self.status_label.setText(
+            f"Saved: {item_dict.get('id')} (Seed: {item_dict.get('seed')}) | QA Status: {verdict}"
+        )
+        self.item_saved.emit(item_dict)
+
+    def _on_batch_item_rejected(self, reason: str) -> None:
+        self.status_label.setText(f"⚠️ QA Flag: {reason}")
+
+    def _on_batch_finished(self, completed: int, total: int) -> None:
+        self.start_btn.setEnabled(True)
+        self.cancel_btn.setVisible(False)
+        self._active_worker = None
+        self.batch_stats_label.setText(f"Batch Finished: {completed} / {total} items produced.")
+        self.status_label.setText(
+            f"✅ Batch completed! {completed} assets cataloged into SQLite and saved to disk."
+        )
+
+    def _on_batch_failed(self, error: str) -> None:
+        self.start_btn.setEnabled(True)
+        self.cancel_btn.setVisible(False)
+        self._active_worker = None
+        self.status_label.setText(f"❌ Batch generation failed: {error}")
+

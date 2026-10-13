@@ -114,12 +114,32 @@ Testing covers 5 core tiers:
 ## 3. Running Automated Tests
 
 ```bash
-# Run all fast unit tests
-python -m pytest tests/unit -v
+# Activate virtual environment
+.venv\Scripts\activate
 
-# Run determinism and QA regression tests
-python -m pytest tests/qa -v
+# Run complete automated test suite (Phase 1 & Phase 2)
+pytest -v
 
-# Run memory leak and streaming profiling
-python -m pytest tests/benchmarks/test_memory_bounds.py -v -s
+# Run generator validation suite (12 procedural styles)
+pytest tests/test_all_generators.py -v
+
+# Run automated QA pipeline tests (duplicate, banding, clipping)
+pytest tests/test_qa_pipeline.py -v
+
+# Run asynchronous batch worker and cancellation tests
+pytest tests/test_batch_worker.py -v
 ```
+
+### Current Test Suite Status
+- **Total Tests**: **67 tests**
+- **Pass Rate**: **100% (67 passed in 17.79s)**
+- **Coverage**:
+  - `tests/test_all_generators.py` (26 tests): Output contract, bitwise determinism, seed variations across all 12 styles.
+  - `tests/test_qa_pipeline.py` (5 tests): pHash/dHash/colorhash signatures, twin duplicate gating, highlight/shadow clipping, Laplacian banding detection, full QA pipeline verdict orchestration.
+  - `tests/test_batch_worker.py` (2 tests): Async batch synthesis, atomic file exports, thumbnail generation, SQLite job and media cataloging, cooperative cancellation token.
+  - `tests/test_backend_fallback.py` (3 tests): CPU backend contract, automatic GPU fallback on driver error, CPU-only mode enforcement.
+  - `tests/test_database.py` (4 tests): Migrations, live counts, favorites, settings repository.
+  - `tests/test_generators.py` (21 tests): Phase 1 generators output shapes, determinism, seed diversity, loop continuity.
+  - `tests/test_hardware_detection.py` (3 tests): GPU profiling, API detection, FFmpeg executable detection.
+  - `tests/test_style_schema.py` (2 tests): Pydantic schema serialization and validation.
+

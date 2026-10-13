@@ -125,8 +125,8 @@ class MainWindow(QMainWindow):
         self.view_dashboard = DashboardView(self._db_conn, self._orchestrator, self.stack)
         self.view_quick_gen = QuickGenerateView(self._db_conn, self._orchestrator, self.stack)
         self.view_styles = StylesView(self._db_conn, self.stack)
-        self.view_library = LibraryView(self.stack)
-        self.view_history = HistoryView(self.stack)
+        self.view_library = LibraryView(self._db_conn, self.stack)
+        self.view_history = HistoryView(self._db_conn, self.stack)
         self.view_export = ExportProfilesView(self.stack)
         self.view_discovery = DiscoveryView(self.stack)
         self.view_settings = SettingsView(self._db_conn, self._orchestrator, self.stack)
@@ -134,6 +134,8 @@ class MainWindow(QMainWindow):
         # Connect inter-view signals
         self.view_dashboard.navigate_to.connect(self._navigate_to)
         self.view_styles.generate_style_requested.connect(self._on_style_selected_for_generation)
+        self.view_library.rerender_requested.connect(self._on_rerender_requested)
+        self.view_quick_gen.item_saved.connect(self._on_item_saved)
         self.view_settings.theme_changed.connect(self._apply_theme)
         self.view_settings.settings_saved.connect(self._on_settings_saved)
 
@@ -191,6 +193,12 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.view_styles)
             self.view_styles.tabs.setCurrentIndex(0)  # All styles tab
             self.view_styles.refresh_catalog()
+        elif dest_id == "library":
+            self.stack.setCurrentWidget(self.view_library)
+            self.view_library.refresh_items()
+        elif dest_id == "history":
+            self.stack.setCurrentWidget(self.view_history)
+            self.view_history.refresh_jobs()
         elif dest_id in self.view_map:
             target_widget = self.view_map[dest_id]
             self.stack.setCurrentWidget(target_widget)
@@ -200,6 +208,13 @@ class MainWindow(QMainWindow):
     def _on_style_selected_for_generation(self, style_id: str) -> None:
         self.view_quick_gen.select_style_by_id(style_id)
         self._navigate_to("quick_generate")
+
+    def _on_rerender_requested(self, style_id: str, seed: int) -> None:
+        self.view_quick_gen.set_seed_and_style(style_id, seed)
+        self._navigate_to("quick_generate")
+
+    def _on_item_saved(self, item_dict: dict) -> None:
+        self.view_dashboard.refresh_metrics()
 
     def _apply_theme(self, theme_name: str) -> None:
         if theme_name == "light":

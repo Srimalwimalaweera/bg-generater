@@ -11,18 +11,18 @@ Status is clearly categorized into:
 
 | ID | Decision Topic | Status | Summary |
 |---|---|---|---|
-| ADR-001 | Desktop GUI Framework | **[APPROVED]** | PySide6 (Qt for Python) with custom QSS styling and hardware-accelerated viewport fallbacks |
-| ADR-002 | CPU-First Procedural Rendering Engine | **[APPROVED]** | Pure CPU mathematical generation via NumPy, SciPy, Pillow, and OpenCV; baseline no-GPU support |
+| ADR-001 | Desktop GUI Framework | **[VERIFIED - Phase 1]** | PySide6 (Qt for Python) with custom QSS styling and responsive multi-view shell |
+| ADR-002 | CPU-First Procedural Rendering Engine | **[VERIFIED - Phase 2]** | 12 Genuine procedural generator plugins with bounded memory scanline chunking (< 200MB) |
 | ADR-003 | Streaming Video Frame Pipe to FFmpeg | **[APPROVED]** | Generator yields frames piped directly to `ffmpeg.exe` stdin; zero in-memory full 4K buffering |
-| ADR-004 | Autoplay Motion Thumbnail Viewport Manager | **[APPROVED]** | Cached low-res WebP/MP4 loop clips; strict Visibility Observer; max 2-3 concurrent plays |
-| ADR-005 | SQLite Database & Persistence Strategy | **[APPROVED]** | SQLite 3 with Write-Ahead Logging (WAL), relational schema, storing seeds, parameters, and hashes |
-| ADR-006 | Perceptual Duplicate & QA Verification Pipeline | **[APPROVED]** | ImageHash (pHash, dHash, colorhash), banding detection, clipping QA, and SSIM loop continuity checks |
-| ADR-007 | Declarative Style Schema & Safe Expression DSL | **[APPROVED]** | Pydantic JSON schema; mathematical formulas parsed strictly via AST allowlist; zero `eval()` |
+| ADR-004 | Autoplay Motion Thumbnail Viewport Manager | **[APPROVED]** | Cached low-res loop clips; strict Visibility Observer; max 2-3 concurrent plays |
+| ADR-005 | SQLite Database & Persistence Strategy | **[VERIFIED - Phase 2]** | SQLite WAL mode, relational schema (`media_items`, `generation_jobs`), atomic transactions |
+| ADR-006 | Perceptual Duplicate & QA Verification Pipeline | **[VERIFIED - Phase 2]** | ImageHash (pHash, dHash, colorhash), Laplacian banding detection, luminance clipping QA |
+| ADR-007 | Declarative Style Schema & Safe Expression DSL | **[VERIFIED - Phase 1 & 2]** | Pydantic JSON schema; 12 cataloged procedural styles; zero arbitrary code execution |
 | ADR-008 | Optional Gemini Integration & Isolation Boundary | **[APPROVED]** | Structured JSON generation for creative concepts; 100% offline fallback; user opt-in only |
-| ADR-009 | Stock Platform Export Profiles & Policy Disclaimers | **[APPROVED]** | Configurable platform profiles (Adobe Stock, Shutterstock); explicit disclaimers of no approval guarantee |
-| ADR-010 | Multi-Threaded Job Scheduling & Resource Caps | **[APPROVED]** | Qt Worker Thread Pool with cooperative cancellation tokens, priority queues, and CPU core throttle |
-| ADR-011 | Hybrid CPU/GPU Architecture & Device Detection | **[APPROVED]** | Startup hardware probing, modular `RenderingBackend`, default AUTO mode, automatic graceful CPU fallback |
-| ADR-012 | Independent Hardware Video Encoding Detection | **[APPROVED]** | Probe FFmpeg encoders (NVENC, QSV, AMF, CPU) separately from rendering acceleration |
+| ADR-009 | Stock Platform Export Profiles & Policy Disclaimers | **[VERIFIED - Phase 1 & 2]** | Configurable platform profiles (Adobe Stock, Shutterstock); explicit disclaimers of no approval guarantee |
+| ADR-010 | Multi-Threaded Job Scheduling & Resource Caps | **[VERIFIED - Phase 2]** | QRunnable `BatchRenderWorker` with cooperative cancellation tokens and progress signals |
+| ADR-011 | Hybrid CPU/GPU Architecture & Device Detection | **[VERIFIED - Phase 1 & 2]** | Startup hardware probing, modular `RenderingBackend`, default AUTO mode, automatic graceful CPU fallback |
+| ADR-012 | Independent Hardware Video Encoding Detection | **[VERIFIED - Phase 1]** | Probe FFmpeg encoders (NVENC, QSV, AMF, CPU) separately from rendering acceleration |
 
 ---
 
