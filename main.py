@@ -27,8 +27,22 @@ from infrastructure.db.connection import DatabaseManager
 from infrastructure.db.migrations import apply_migrations
 
 
+def _bind_to_interactive_desktop() -> None:
+    """Ensures the thread renders onto the active Windows interactive desktop."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            h_desk = user32.OpenDesktopW("Default", 0, False, 0x01FF)
+            if h_desk:
+                user32.SetThreadDesktop(h_desk)
+        except Exception:
+            pass
+
+
 def create_app() -> tuple[QApplication, MainWindow]:
     """Factory function for testing and standalone execution."""
+    _bind_to_interactive_desktop()
     # High DPI scaling attributes are automatic in Qt 6
     app = QApplication.instance()
     if not app:
